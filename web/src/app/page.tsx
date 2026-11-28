@@ -13,17 +13,10 @@ type LeaderboardRow = {
   games_played: number
 }
 
-type UserStats = {
-  username: string
-  best_score: number
-  total_games: number
-}
-
 export default function Page() {
   const router = useRouter()
   const [allTime, setAllTime] = useState<LeaderboardRow[]>([])
   const [daily, setDaily] = useState<LeaderboardRow[]>([])
-  const [userStats, setUserStats] = useState<UserStats | null>(null)
 
   useEffect(() => {
     // Handle implicit flow magic link token in hash
@@ -56,36 +49,6 @@ export default function Page() {
     })
   }, [])
 
-  useEffect(() => {
-    const supabase = createClient()
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (!session || session.user.is_anonymous) return
-      const userId = session.user.id
-      const [{ data: profile }, { data: best }, { count }] = await Promise.all([
-        supabase.from('profiles').select('username').eq('id', userId).single(),
-        supabase
-          .from('sessions')
-          .select('score')
-          .eq('user_id', userId)
-          .eq('mode', 'ranked')
-          .order('score', { ascending: false })
-          .limit(1)
-          .single(),
-        supabase
-          .from('sessions')
-          .select('*', { count: 'exact', head: true })
-          .eq('user_id', userId)
-          .eq('mode', 'ranked'),
-      ])
-      if (!profile?.username) return
-      setUserStats({
-        username: profile.username,
-        best_score: best?.score ?? 0,
-        total_games: count ?? 0,
-      })
-    })
-  }, [])
-
   return (
     <div className="min-h-screen bg-black text-white font-mono flex flex-col">
       <Nav />
@@ -95,24 +58,8 @@ export default function Page() {
           onClick={() => router.push('/play')}
           className="px-8 py-4 rounded font-mono font-bold text-xl bg-zinc-100 hover:bg-white text-black transition-colors"
         >
-          {userStats ? 'Play' : 'Play as guest'}
+          Play as guest
         </button>
-
-        {userStats && (
-          <div className="w-full max-w-2xl">
-            <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">My stats</h2>
-            <div className="flex gap-8">
-              <div>
-                <p className="text-xs text-zinc-600 mb-1">Personal best</p>
-                <p className="text-white font-bold text-lg">{userStats.best_score}</p>
-              </div>
-              <div>
-                <p className="text-xs text-zinc-600 mb-1">Ranked games</p>
-                <p className="text-white font-bold text-lg">{userStats.total_games}</p>
-              </div>
-            </div>
-          </div>
-        )}
 
         <div className="w-full max-w-2xl grid grid-cols-1 sm:grid-cols-2 gap-8">
           <LeaderboardTable title="All-time" rows={allTime} />
