@@ -21,11 +21,27 @@ export default function AuthCallbackPage() {
       redirected = true
       if (timeout) clearTimeout(timeout)
       if (subscription) subscription.unsubscribe()
-      const { data: profile, error: profileErr } = await supabase
-        .from('profiles')
-        .select('username')
-        .eq('id', session.user.id)
-        .single()
+
+      const profileTimeout = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('profile-fetch-timeout')), 8000)
+      )
+
+      let profile: { username: string | null } | null = null
+      let profileErr: { code: string } | null = null
+
+      try {
+        const result = await Promise.race([
+          supabase.from('profiles').select('username').eq('id', session.user.id).single(),
+          profileTimeout,
+        ]) as { data: { username: string | null } | null; error: { code: string } | null }
+        profile = result.data
+        profileErr = result.error
+      } catch {
+        if (!alive) return
+        router.replace('/play')
+        return
+      }
+
       if (!alive) return
       if (profileErr && profileErr.code !== 'PGRST116') {
         // Query failed — user is authenticated, safer to send to /play

@@ -196,7 +196,6 @@ export function GameApp({ configParam }: Props) {
   const startGame = useCallback(async () => {
     if (!playerId) return
 
-    setConfigFallback(false)
     // Don't clear persistent warnings like offline mode
     if (playerId !== 'offline') setError(null)
     hasEndedRef.current = false
@@ -413,6 +412,7 @@ export function GameApp({ configParam }: Props) {
 
 
   const resetToIdle = useCallback(() => {
+    setConfigFallback(false)
     setPhase('idle')
     setCurrentProblem(null)
     setCurrentInput('')
