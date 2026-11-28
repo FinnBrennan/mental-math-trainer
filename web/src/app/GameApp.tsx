@@ -372,7 +372,6 @@ export function GameApp({ configParam }: Props) {
     setConfig(prev => ({
       ...prev,
       mode: mode === 'default' ? 'standard' : 'targeted_drill',
-      enabled_ops: mode === 'default' ? DEFAULT_CONFIG.enabled_ops : prev.enabled_ops,
       ranges: mode === 'default' ? DEFAULT_CONFIG.ranges : prev.ranges,
     }))
   }, [])

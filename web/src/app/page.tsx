@@ -38,6 +38,10 @@ export default function Page() {
       setAllTime((at as LeaderboardRow[]) ?? [])
       setDaily((d as LeaderboardRow[]) ?? [])
       setLoadingBoards(false)
+    }).catch(() => {
+      setAllTimeError(true)
+      setDailyError(true)
+      setLoadingBoards(false)
     })
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
