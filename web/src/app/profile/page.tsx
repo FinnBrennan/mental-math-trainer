@@ -171,6 +171,13 @@ export default function ProfilePage() {
       <Nav />
       <main className="max-w-lg mx-auto px-6 py-8 space-y-8">
 
+        <button
+          onClick={() => router.push('/play')}
+          className="w-full py-3 rounded font-mono font-bold text-lg bg-zinc-100 hover:bg-white text-black transition-colors"
+        >
+          Play
+        </button>
+
         <div className="flex items-center gap-4">
           {profile.avatar_url ? (
             // eslint-disable-next-line @next/next/no-img-element

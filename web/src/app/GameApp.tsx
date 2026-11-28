@@ -18,6 +18,7 @@ import {
 } from '../lib/game/engine'
 import { createClient, ensureAnonymousSession } from '../lib/supabase/client'
 import { TelemetryBuffer } from '../lib/telemetry/buffer'
+import Nav from '../components/Nav'
 
 interface Props {
   configParam: string | null
@@ -404,11 +405,10 @@ export function GameApp({ configParam }: Props) {
     const inp = 'w-10 bg-zinc-900 border border-zinc-700 rounded py-1 font-mono text-sm text-zinc-100 text-center focus:outline-none focus:border-zinc-400'
 
     return (
-      <div className="fixed inset-0 bg-black overflow-y-auto">
-        <div className="flex min-h-full items-center justify-center px-8 py-16">
+      <div className="min-h-screen bg-black flex flex-col overflow-y-auto">
+        <Nav />
+        <div className="flex flex-1 items-center justify-center px-8 py-16">
         <div className="w-full max-w-sm space-y-8">
-
-          <h1 className="text-2xl font-mono font-bold text-zinc-100">Mental Math Trainer</h1>
 
           {error && <p className="text-sm text-yellow-400 font-mono">{error}</p>}
 
@@ -579,26 +579,29 @@ export function GameApp({ configParam }: Props) {
   // ─── RESULTS ────────────────────────────────────────────────────────────
 
   return (
-    <div className="min-h-screen bg-black flex items-center justify-center">
-      <div className="text-center space-y-8">
-        <div className="space-y-2">
-          <p className="font-mono text-zinc-500 text-sm uppercase tracking-widest">Score</p>
-          <p className="font-mono font-bold text-zinc-100 text-8xl tabular-nums">{score}</p>
-        </div>
+    <div className="min-h-screen bg-black flex flex-col">
+      <Nav />
+      <div className="flex-1 flex items-center justify-center">
+        <div className="text-center space-y-8">
+          <div className="space-y-2">
+            <p className="font-mono text-zinc-500 text-sm uppercase tracking-widest">Score</p>
+            <p className="font-mono font-bold text-zinc-100 text-8xl tabular-nums">{score}</p>
+          </div>
 
-        <div className="flex flex-col gap-3 items-center">
-          <button
-            onClick={startGame}
-            className="px-10 py-3 rounded font-mono font-bold text-lg bg-zinc-100 hover:bg-white text-black transition-colors"
-          >
-            Play again
-          </button>
-          <button
-            onClick={resetToIdle}
-            className="px-10 py-2 rounded font-mono text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-100 transition-colors"
-          >
-            Change settings
-          </button>
+          <div className="flex flex-col gap-3 items-center">
+            <button
+              onClick={startGame}
+              className="px-10 py-3 rounded font-mono font-bold text-lg bg-zinc-100 hover:bg-white text-black transition-colors"
+            >
+              Play again
+            </button>
+            <button
+              onClick={resetToIdle}
+              className="px-10 py-2 rounded font-mono text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-100 transition-colors"
+            >
+              Change settings
+            </button>
+          </div>
         </div>
       </div>
     </div>
