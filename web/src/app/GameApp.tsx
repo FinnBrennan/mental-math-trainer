@@ -628,7 +628,8 @@ export function GameApp({ configParam }: Props) {
             <div className="flex flex-col gap-3 items-center">
               <button
                 onClick={startGame}
-                className="px-10 py-3 rounded font-mono font-bold text-lg bg-zinc-100 hover:bg-white text-black transition-colors"
+                disabled={!playerId}
+                className="px-10 py-3 rounded font-mono font-bold text-lg bg-zinc-100 hover:bg-white text-black transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Play again
               </button>

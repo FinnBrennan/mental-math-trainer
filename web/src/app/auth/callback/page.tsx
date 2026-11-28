@@ -22,9 +22,10 @@ export default function AuthCallbackPage() {
       if (timeout) clearTimeout(timeout)
       if (subscription) subscription.unsubscribe()
 
-      const profileTimeout = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('profile-fetch-timeout')), 8000)
-      )
+      let profileTimerId: ReturnType<typeof setTimeout>
+      const profileTimeout = new Promise<never>((_, reject) => {
+        profileTimerId = setTimeout(() => reject(new Error('profile-fetch-timeout')), 8000)
+      })
 
       let profile: { username: string | null } | null = null
       let profileErr: { code: string } | null = null
@@ -34,6 +35,7 @@ export default function AuthCallbackPage() {
           supabase.from('profiles').select('username').eq('id', session.user.id).single(),
           profileTimeout,
         ]) as { data: { username: string | null } | null; error: { code: string } | null }
+        clearTimeout(profileTimerId!)
         profile = result.data
         profileErr = result.error
       } catch {

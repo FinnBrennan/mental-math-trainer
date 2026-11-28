@@ -48,10 +48,17 @@ export default function Nav() {
 
   async function handleSignOut() {
     const supabase = createClient()
+    const prevLoggedIn = isLoggedIn
+    const prevUsername = username
     setIsLoggedIn(false)
     setUsername(null)
     const { error } = await supabase.auth.signOut()
-    if (error) { console.error('Sign out error:', error); return }
+    if (error) {
+      setIsLoggedIn(prevLoggedIn)
+      setUsername(prevUsername)
+      console.error('Sign out error:', error)
+      return
+    }
     router.push('/')
   }
 
