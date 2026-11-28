@@ -17,7 +17,7 @@ type Profile = {
 type TopSession = {
   id: string
   score: number
-  started_at: string
+  started_at: string | null
 }
 
 type DayScore = {
@@ -76,6 +76,21 @@ function buildDrillConfig(w: Weakness): SessionConfig {
 function ScoreChart({ data }: { data: DayScore[] }) {
   const W = 400
   const H = 120
+
+  if (data.length === 1) {
+    return (
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxWidth: W }}>
+        <circle cx={W / 2} cy={H / 2} r="4" fill="#ffffff" />
+        <text x={W / 2} y={H - 4} fill="#52525b" fontSize="10" textAnchor="middle" fontFamily="monospace">
+          {data[0].day.slice(5)}
+        </text>
+        <text x={W / 2} y={H / 2 - 12} fill="#a1a1aa" fontSize="11" textAnchor="middle" fontFamily="monospace">
+          {data[0].best}
+        </text>
+      </svg>
+    )
+  }
+
   const padL = 44
   const padR = 16
   const padT = 16
@@ -194,7 +209,8 @@ export default function ProfilePage() {
 
         const dayMap = new Map<string, number>()
         for (const s of sessionsData ?? []) {
-          const day = s.started_at.slice(0, 10)
+          const day = (s.started_at ?? '').slice(0, 10)
+          if (!day) continue
           dayMap.set(day, Math.max(dayMap.get(day) ?? 0, s.score))
         }
         const sorted = [...dayMap.entries()]
@@ -202,7 +218,7 @@ export default function ProfilePage() {
           .map(([day, best]) => ({ day, best }))
         setChartData(sorted)
       } catch (err) {
-        void err
+        console.error('[profile] load failed:', err)
         setPageError('Something went wrong loading your profile.')
       } finally {
         setLoading(false)
@@ -214,6 +230,7 @@ export default function ProfilePage() {
 
   async function togglePublic() {
     if (!profile || toggling) return
+    setToggleError(null)
     setToggling(true)
     const supabase = createClient()
     const next = !profile.is_public
@@ -299,7 +316,7 @@ export default function ProfilePage() {
                 <div key={s.id} className="flex items-center text-sm">
                   <span className="text-zinc-600 w-6">#{i + 1}</span>
                   <span className="flex-1 text-white font-bold">{s.score}</span>
-                  <span className="text-zinc-500 text-xs">{s.started_at.slice(0, 10)}</span>
+                  <span className="text-zinc-500 text-xs">{s.started_at?.slice(0, 10) ?? '—'}</span>
                 </div>
               ))}
             </div>
@@ -310,6 +327,13 @@ export default function ProfilePage() {
           <div>
             <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Best score per day</h2>
             <ScoreChart data={chartData} />
+          </div>
+        )}
+
+        {chartData.length === 0 && (
+          <div>
+            <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Best score per day</h2>
+            <p className="text-zinc-600 text-sm">Chart appears after your first game.</p>
           </div>
         )}
 

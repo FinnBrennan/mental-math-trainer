@@ -108,6 +108,18 @@ export function parseConfigFromQuery(param: string | null): SessionConfig {
   }
 }
 
+/** Returns null if param is null/empty OR if parsing/validation fails. */
+export function tryParseConfigFromQuery(param: string | null): SessionConfig | null {
+  if (!param) return null;
+  try {
+    const decoded = JSON.parse(atob(param)) as SessionConfig;
+    validateConfig(decoded);
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
 export function encodeConfigToQuery(config: SessionConfig): string {
   return btoa(JSON.stringify(config));
 }

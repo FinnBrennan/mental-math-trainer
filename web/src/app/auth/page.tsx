@@ -15,13 +15,18 @@ export default function AuthPage() {
 
   useEffect(() => {
     const supabase = createClient()
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (!session) return
       if (!session.user.is_anonymous) {
-        router.replace('/play')
+        const { data: profile } = await supabase.from('profiles').select('username').eq('id', session.user.id).single()
+        router.replace(profile?.username ? '/play' : '/register')
         return
       }
-      localStorage.setItem('pre_auth_anon_id', session.user.id)
+      try {
+        localStorage.setItem('pre_auth_anon_id', session.user.id)
+      } catch {
+        // Storage unavailable — anon merge will be skipped, not critical
+      }
     })
   }, [router])
 

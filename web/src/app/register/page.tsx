@@ -37,6 +37,17 @@ export default function RegisterPage() {
 
   function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0] ?? null
+    if (f) {
+      if (!f.type.startsWith('image/')) {
+        setSubmitError('Please select an image file.')
+        return
+      }
+      if (f.size > 5 * 1024 * 1024) {
+        setSubmitError('Image must be under 5 MB.')
+        return
+      }
+    }
+    setSubmitError('')
     setFile(f)
     if (f) setPreview(URL.createObjectURL(f))
     else setPreview(null)
@@ -73,8 +84,11 @@ export default function RegisterPage() {
         if (!uploadErr) {
           avatarUrl = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl
         } else {
-          setSubmitError('Photo upload failed — continuing without it.')
-          // Don't return; continue saving the profile without an avatar
+          setState('idle')
+          setSubmitError('Photo upload failed — please try again or submit without a photo.')
+          setFile(null)
+          setPreview(null)
+          return
         }
       }
 
@@ -136,7 +150,7 @@ export default function RegisterPage() {
             type="text"
             placeholder="username"
             value={username}
-            onChange={e => setUsername(e.target.value)}
+            onChange={e => { setUsername(e.target.value); setUsernameError('') }}
             onBlur={e => setUsernameError(validateUsername(e.target.value))}
             className="w-full px-3 py-2 bg-zinc-900 border border-zinc-700 rounded font-mono text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-400"
           />

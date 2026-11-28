@@ -18,15 +18,25 @@ export default function Page() {
   const [allTime, setAllTime] = useState<LeaderboardRow[]>([])
   const [daily, setDaily] = useState<LeaderboardRow[]>([])
   const [loadingBoards, setLoadingBoards] = useState(true)
+  const [boardError, setBoardError] = useState(false)
+  const [isAuthed, setIsAuthed] = useState(false)
 
   useEffect(() => {
     const supabase = createClient()
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setIsAuthed(!!session && !session.user.is_anonymous)
+    })
+
     Promise.all([
       supabase.rpc('get_leaderboard', { p_period: 'alltime', p_limit: 10 }),
       supabase.rpc('get_leaderboard', { p_period: 'daily', p_limit: 10 }),
     ]).then(([{ data: at, error: atErr }, { data: d, error: dErr }]) => {
       if (atErr) console.error('Leaderboard alltime error:', atErr)
       if (dErr) console.error('Leaderboard daily error:', dErr)
+      if (atErr || dErr) {
+        setBoardError(true)
+      }
       setAllTime((at as LeaderboardRow[]) ?? [])
       setDaily((d as LeaderboardRow[]) ?? [])
       setLoadingBoards(false)
@@ -38,16 +48,20 @@ export default function Page() {
       <Nav />
       <main className="flex-1 flex flex-col items-center px-6 py-8 gap-12">
 
-        <button
-          onClick={() => router.push('/play')}
-          className="px-8 py-4 rounded font-mono font-bold text-xl bg-zinc-100 hover:bg-white text-black transition-colors"
-        >
-          Play as guest
-        </button>
+        <div className="flex flex-col items-center gap-3">
+          <h1 className="text-2xl font-bold font-mono text-white">Mental Math Trainer</h1>
+          <p className="text-zinc-500 text-sm font-mono">How fast can you go?</p>
+          <button
+            onClick={() => router.push('/play')}
+            className="px-8 py-4 rounded font-mono font-bold text-xl bg-zinc-100 hover:bg-white text-black transition-colors"
+          >
+            {isAuthed ? 'Play' : 'Play as guest'}
+          </button>
+        </div>
 
         <div className="w-full max-w-2xl grid grid-cols-1 sm:grid-cols-2 gap-8">
-          <LeaderboardTable title="All-time" rows={allTime} loading={loadingBoards} />
-          <LeaderboardTable title="Today" rows={daily} loading={loadingBoards} />
+          <LeaderboardTable title="All-time" rows={allTime} loading={loadingBoards} error={boardError} />
+          <LeaderboardTable title="Today" rows={daily} loading={loadingBoards} error={boardError} />
         </div>
 
       </main>
@@ -55,18 +69,20 @@ export default function Page() {
   )
 }
 
-function LeaderboardTable({ title, rows, loading }: { title: string; rows: LeaderboardRow[]; loading: boolean }) {
+function LeaderboardTable({ title, rows, loading, error }: { title: string; rows: LeaderboardRow[]; loading: boolean; error: boolean }) {
   return (
     <div>
       <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">{title}</h2>
       {loading ? (
         <p className="text-zinc-700 text-sm animate-pulse">Loading…</p>
+      ) : error ? (
+        <p className="text-red-500 text-sm">Failed to load</p>
       ) : rows.length === 0 ? (
         <p className="text-zinc-700 text-sm">No entries yet.</p>
       ) : (
         <div className="space-y-2">
           {rows.map(row => (
-            <div key={row.username} className="flex items-center text-sm gap-3">
+            <div key={row.rank} className="flex items-center text-sm gap-3">
               <span className="text-zinc-600 w-5 shrink-0">#{row.rank}</span>
               {row.avatar_url ? (
                 // eslint-disable-next-line @next/next/no-img-element

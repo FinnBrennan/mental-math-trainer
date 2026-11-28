@@ -14,7 +14,7 @@ import {
   sampleOp,
   generateProblem,
   normalizeKey,
-  parseConfigFromQuery,
+  tryParseConfigFromQuery,
 } from '../lib/game/engine'
 import { createClient, ensureAnonymousSession } from '../lib/supabase/client'
 import { TelemetryBuffer } from '../lib/telemetry/buffer'
@@ -40,25 +40,6 @@ const OP_NAMES: Record<OpKey, string> = {
   div: 'Division',
 }
 
-type RangeRow = { label: string; minKey: string; maxKey: string }
-const OP_RANGE_ROWS: Record<OpKey, [RangeRow, RangeRow]> = {
-  add: [
-    { label: 'First',       minKey: 'min_a', maxKey: 'max_a' },
-    { label: 'Second',      minKey: 'min_b', maxKey: 'max_b' },
-  ],
-  sub: [
-    { label: 'Subtrahend',  minKey: 'min_x', maxKey: 'max_x' },
-    { label: 'Answer',      minKey: 'min_y', maxKey: 'max_y' },
-  ],
-  mul: [
-    { label: 'First',       minKey: 'min_a', maxKey: 'max_a' },
-    { label: 'Second',      minKey: 'min_b', maxKey: 'max_b' },
-  ],
-  div: [
-    { label: 'Divisor',     minKey: 'min_m', maxKey: 'max_m' },
-    { label: 'Quotient',    minKey: 'min_n', maxKey: 'max_n' },
-  ],
-}
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60).toString().padStart(2, '0')
@@ -67,10 +48,14 @@ function formatTime(seconds: number): string {
 }
 
 export function GameApp({ configParam }: Props) {
-  const initialConfig = parseConfigFromQuery(configParam)
+  const parsedConfig = tryParseConfigFromQuery(configParam)
+  const initialConfig = parsedConfig ?? DEFAULT_CONFIG
+  // configParam was present but failed to parse → warn the user
+  const hadConfigFallback = configParam !== null && parsedConfig === null
 
   const [phase, setPhase] = useState<'idle' | 'playing' | 'submitting' | 'results'>('idle')
   const [config, setConfig] = useState<SessionConfig>(initialConfig)
+  const [configFallback] = useState(hadConfigFallback)
   const [score, setScore] = useState(0)
   const [timeRemaining, setTimeRemaining] = useState(initialConfig.duration_sec)
   const [currentProblem, setCurrentProblem] = useState<Problem | null>(null)
@@ -124,6 +109,21 @@ export function GameApp({ configParam }: Props) {
       })
   }, [])
 
+  // Keep playerId in sync with live auth changes (sign-out via Nav, token refresh, etc.)
+  useEffect(() => {
+    const supabase = createClient()
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        setPlayerId('offline')
+        setError('Signed out — playing in offline mode. Scores will not be saved.')
+      } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session && !session.user.is_anonymous) {
+        setPlayerId(session.user.id)
+        setError(null)
+      }
+    })
+    return () => subscription.unsubscribe()
+  }, [])
+
   const endGame = useCallback(() => {
     if (hasEndedRef.current) return
     if (phaseRef.current !== 'playing') return
@@ -155,16 +155,25 @@ export function GameApp({ configParam }: Props) {
       bufferRef.current?.recordProblem(timeoutAttempt)
     }
 
-    const finalize = bufferRef.current
+    const submitPromise = bufferRef.current
       ?.submitSession(configAtStartRef.current, seedRef.current)
-      .catch(err => {
-        console.error('[telemetry] submit failed:', err)
-        setError('Score could not be saved — check your connection.')
-      })
+      ?? Promise.resolve()
 
-    ;(finalize ?? Promise.resolve()).finally(() => {
-      setPhase('results')
-    })
+    const timeoutPromise = new Promise<void>((_, reject) =>
+      setTimeout(() => reject(new Error('submit_timeout')), 10000)
+    )
+
+    Promise.race([submitPromise, timeoutPromise])
+      .catch((err: unknown) => {
+        const isTimeout = err instanceof Error && err.message === 'submit_timeout'
+        console.error('[telemetry] submit failed:', err)
+        setError(isTimeout
+          ? 'Score could not be saved (timeout) — check your connection.'
+          : 'Score could not be saved — check your connection.')
+      })
+      .finally(() => {
+        setPhase('results')
+      })
   }, [])
 
   // Timer
@@ -426,6 +435,9 @@ export function GameApp({ configParam }: Props) {
         <div className="w-full max-w-sm space-y-8">
 
           {error && <p className="text-sm text-yellow-400 font-mono">{error}</p>}
+          {configFallback && (
+            <p className="text-sm text-yellow-400 font-mono">Drill config could not be loaded — running standard game.</p>
+          )}
 
           {/* Duration */}
           <div className="space-y-2">
