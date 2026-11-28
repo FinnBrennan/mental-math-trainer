@@ -17,35 +17,19 @@ export default function Page() {
   const router = useRouter()
   const [allTime, setAllTime] = useState<LeaderboardRow[]>([])
   const [daily, setDaily] = useState<LeaderboardRow[]>([])
-
-  useEffect(() => {
-    // Handle implicit flow magic link token in hash
-    const hash = window.location.hash
-    if (hash.includes('access_token')) {
-      const supabase = createClient()
-      const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-        if (event === 'SIGNED_IN' && session) {
-          subscription.unsubscribe()
-          const { data: profile } = await supabase
-            .from('profiles')
-            .select('username')
-            .eq('id', session.user.id)
-            .single()
-          router.replace(profile?.username ? '/play' : '/register')
-        }
-      })
-      return () => subscription.unsubscribe()
-    }
-  }, [])
+  const [loadingBoards, setLoadingBoards] = useState(true)
 
   useEffect(() => {
     const supabase = createClient()
     Promise.all([
       supabase.rpc('get_leaderboard', { p_period: 'alltime', p_limit: 10 }),
       supabase.rpc('get_leaderboard', { p_period: 'daily', p_limit: 10 }),
-    ]).then(([{ data: at }, { data: d }]) => {
+    ]).then(([{ data: at, error: atErr }, { data: d, error: dErr }]) => {
+      if (atErr) console.error('Leaderboard alltime error:', atErr)
+      if (dErr) console.error('Leaderboard daily error:', dErr)
       setAllTime((at as LeaderboardRow[]) ?? [])
       setDaily((d as LeaderboardRow[]) ?? [])
+      setLoadingBoards(false)
     })
   }, [])
 
@@ -62,8 +46,8 @@ export default function Page() {
         </button>
 
         <div className="w-full max-w-2xl grid grid-cols-1 sm:grid-cols-2 gap-8">
-          <LeaderboardTable title="All-time" rows={allTime} />
-          <LeaderboardTable title="Today" rows={daily} />
+          <LeaderboardTable title="All-time" rows={allTime} loading={loadingBoards} />
+          <LeaderboardTable title="Today" rows={daily} loading={loadingBoards} />
         </div>
 
       </main>
@@ -71,11 +55,13 @@ export default function Page() {
   )
 }
 
-function LeaderboardTable({ title, rows }: { title: string; rows: LeaderboardRow[] }) {
+function LeaderboardTable({ title, rows, loading }: { title: string; rows: LeaderboardRow[]; loading: boolean }) {
   return (
     <div>
       <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">{title}</h2>
-      {rows.length === 0 ? (
+      {loading ? (
+        <p className="text-zinc-700 text-sm animate-pulse">Loading…</p>
+      ) : rows.length === 0 ? (
         <p className="text-zinc-700 text-sm">No entries yet.</p>
       ) : (
         <div className="space-y-2">

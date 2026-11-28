@@ -157,7 +157,10 @@ export function GameApp({ configParam }: Props) {
 
     const finalize = bufferRef.current
       ?.submitSession(configAtStartRef.current, seedRef.current)
-      .catch(err => console.error('[telemetry] submit failed:', err))
+      .catch(err => {
+        console.error('[telemetry] submit failed:', err)
+        setError('Score could not be saved — check your connection.')
+      })
 
     ;(finalize ?? Promise.resolve()).finally(() => {
       setPhase('results')
@@ -182,7 +185,8 @@ export function GameApp({ configParam }: Props) {
   const startGame = useCallback(async () => {
     if (!playerId) return
 
-    setError(null)
+    // Don't clear persistent warnings like offline mode
+    if (playerId !== 'offline') setError(null)
     hasEndedRef.current = false
     seqRef.current = 0
     scoreRef.current = 0
@@ -368,6 +372,17 @@ export function GameApp({ configParam }: Props) {
     setConfig(prev => {
       const existing = prev.ranges[op] ?? DEFAULT_CONFIG.ranges[op]!
       const updated = { ...existing, [field]: val }
+
+      // Validate min ≤ max before applying
+      if (op === 'add') {
+        const r = updated as typeof DEFAULT_CONFIG.ranges.add & Record<string, number>
+        if (r.min_a > r.max_a || r.min_b > r.max_b) return prev
+      }
+      if (op === 'mul') {
+        const r = updated as typeof DEFAULT_CONFIG.ranges.mul & Record<string, number>
+        if (r.min_a > r.max_a || r.min_b > r.max_b) return prev
+      }
+
       const newRanges = { ...prev.ranges, [op]: updated }
 
       // sub mirrors add; div mirrors mul
@@ -578,32 +593,37 @@ export function GameApp({ configParam }: Props) {
 
   // ─── RESULTS ────────────────────────────────────────────────────────────
 
-  return (
-    <div className="min-h-screen bg-black flex flex-col">
-      <Nav />
-      <div className="flex-1 flex items-center justify-center">
-        <div className="text-center space-y-8">
-          <div className="space-y-2">
-            <p className="font-mono text-zinc-500 text-sm uppercase tracking-widest">Score</p>
-            <p className="font-mono font-bold text-zinc-100 text-8xl tabular-nums">{score}</p>
-          </div>
+  if (phase === 'results') {
+    return (
+      <div className="min-h-screen bg-black flex flex-col">
+        <Nav />
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center space-y-8">
+            <div className="space-y-2">
+              <p className="font-mono text-zinc-500 text-sm uppercase tracking-widest">Score</p>
+              <p className="font-mono font-bold text-zinc-100 text-8xl tabular-nums">{score}</p>
+              {error && <p className="font-mono text-yellow-400 text-xs text-center">{error}</p>}
+            </div>
 
-          <div className="flex flex-col gap-3 items-center">
-            <button
-              onClick={startGame}
-              className="px-10 py-3 rounded font-mono font-bold text-lg bg-zinc-100 hover:bg-white text-black transition-colors"
-            >
-              Play again
-            </button>
-            <button
-              onClick={resetToIdle}
-              className="px-10 py-2 rounded font-mono text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-100 transition-colors"
-            >
-              Change settings
-            </button>
+            <div className="flex flex-col gap-3 items-center">
+              <button
+                onClick={startGame}
+                className="px-10 py-3 rounded font-mono font-bold text-lg bg-zinc-100 hover:bg-white text-black transition-colors"
+              >
+                Play again
+              </button>
+              <button
+                onClick={resetToIdle}
+                className="px-10 py-2 rounded font-mono text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-100 transition-colors"
+              >
+                Change settings
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  )
+    )
+  }
+
+  return null
 }

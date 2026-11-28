@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { createClient } from '../../lib/supabase/client'
 
 type State = 'idle' | 'loading' | 'sent' | 'error'
 
 export default function AuthPage() {
+  const router = useRouter()
   const [email, setEmail] = useState('')
   const [state, setState] = useState<State>('idle')
   const [errorMsg, setErrorMsg] = useState('')
@@ -14,11 +16,14 @@ export default function AuthPage() {
   useEffect(() => {
     const supabase = createClient()
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user?.is_anonymous) {
-        localStorage.setItem('pre_auth_anon_id', session.user.id)
+      if (!session) return
+      if (!session.user.is_anonymous) {
+        router.replace('/play')
+        return
       }
+      localStorage.setItem('pre_auth_anon_id', session.user.id)
     })
-  }, [])
+  }, [router])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -34,6 +39,7 @@ export default function AuthPage() {
       setState('error')
     } else {
       setState('sent')
+      setEmail(email.trim())
     }
   }
 

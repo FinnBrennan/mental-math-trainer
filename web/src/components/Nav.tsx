@@ -8,7 +8,7 @@ import { createClient } from '../lib/supabase/client'
 export default function Nav() {
   const router = useRouter()
   const pathname = usePathname()
-  const [username, setUsername] = useState<string | null | undefined>(undefined)
+  const [username, setUsername] = useState<string | null>(null)
 
   useEffect(() => {
     const supabase = createClient()
@@ -41,7 +41,8 @@ export default function Nav() {
 
   async function handleSignOut() {
     const supabase = createClient()
-    await supabase.auth.signOut()
+    const { error } = await supabase.auth.signOut()
+    if (error) console.error('Sign out error:', error)
     router.push('/')
   }
 
@@ -70,14 +71,14 @@ export default function Nav() {
               Sign out
             </button>
           </>
-        ) : username === null ? (
+        ) : (
           <Link
             href="/auth"
             className="px-4 py-2 rounded font-mono text-sm bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700 transition-colors"
           >
             Login / Register
           </Link>
-        ) : null}
+        )}
       </div>
     </header>
   )

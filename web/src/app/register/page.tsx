@@ -57,45 +57,53 @@ export default function RegisterPage() {
 
     setState('loading')
 
-    const supabase = createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) { setState('error'); setSubmitError('Not authenticated.'); return }
-
-    let avatarUrl: string | undefined
-    if (file) {
-      const ext = file.name.split('.').pop() ?? 'jpg'
-      const path = `${user.id}/avatar.${ext}`
-      const { error: uploadErr } = await supabase.storage
-        .from('avatars')
-        .upload(path, file, { upsert: true })
-      if (!uploadErr) {
-        avatarUrl = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl
-      }
-    }
-
     try {
-      const anonId = localStorage.getItem('pre_auth_anon_id')
-      if (anonId) {
-        const { error: migrateErr } = await supabase.rpc('migrate_anon_user', { p_anon_user_id: anonId })
-        void migrateErr
-        localStorage.removeItem('pre_auth_anon_id')
+      const supabase = createClient()
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) { setState('error'); setSubmitError('Not authenticated.'); return }
+
+      let avatarUrl: string | undefined
+      if (file) {
+        const parts = file.name.split('.')
+        const ext = parts.length > 1 ? parts.pop()! : 'jpg'
+        const path = `${user.id}/avatar.${ext}`
+        const { error: uploadErr } = await supabase.storage
+          .from('avatars')
+          .upload(path, file, { upsert: true })
+        if (!uploadErr) {
+          avatarUrl = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl
+        } else {
+          setSubmitError('Photo upload failed — continuing without it.')
+          // Don't return; continue saving the profile without an avatar
+        }
       }
-    } catch {}
 
-    const { error: updateErr } = await supabase
-      .from('profiles')
-      .update({ username, ...(avatarUrl ? { avatar_url: avatarUrl } : {}) })
-      .eq('id', user.id)
+      try {
+        const anonId = localStorage.getItem('pre_auth_anon_id')
+        if (anonId) {
+          const { error: migrateErr } = await supabase.rpc('migrate_anon_user', { p_anon_user_id: anonId })
+          if (!migrateErr) localStorage.removeItem('pre_auth_anon_id')
+        }
+      } catch {}
 
-    if (updateErr) {
+      const { error: updateErr } = await supabase
+        .from('profiles')
+        .update({ username, ...(avatarUrl ? { avatar_url: avatarUrl } : {}) })
+        .eq('id', user.id)
+
+      if (updateErr) {
+        setState('error')
+        setSubmitError(
+          updateErr.code === '23505' ? 'Username already taken.' : updateErr.message
+        )
+        return
+      }
+
+      router.push('/play')
+    } catch {
       setState('error')
-      setSubmitError(
-        updateErr.code === '23505' ? 'Username already taken.' : updateErr.message
-      )
-      return
+      setSubmitError('Something went wrong. Please try again.')
     }
-
-    router.push('/play')
   }
 
   return (
@@ -128,10 +136,8 @@ export default function RegisterPage() {
             type="text"
             placeholder="username"
             value={username}
-            onChange={e => {
-              setUsername(e.target.value)
-              setUsernameError(validateUsername(e.target.value))
-            }}
+            onChange={e => setUsername(e.target.value)}
+            onBlur={e => setUsernameError(validateUsername(e.target.value))}
             className="w-full px-3 py-2 bg-zinc-900 border border-zinc-700 rounded font-mono text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-400"
           />
           {usernameError && <p className="text-red-400 text-xs font-mono">{usernameError}</p>}
@@ -146,6 +152,10 @@ export default function RegisterPage() {
         >
           {state === 'loading' ? 'Setting up…' : 'Continue'}
         </button>
+
+        <a href="/" className="text-zinc-600 hover:text-zinc-400 text-sm font-mono block text-center">
+          ← Back to home
+        </a>
       </form>
     </div>
   )
