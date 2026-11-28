@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Nav from '../../components/Nav'
 import { createClient } from '../../lib/supabase/client'
+import { encodeConfigToQuery } from '../../lib/game/engine'
+import { DEFAULT_CONFIG, type OpKey, type SessionConfig } from '../../types'
 
 type Profile = {
   id: string
@@ -23,6 +25,54 @@ type DayScore = {
   best: number
 }
 
+type Weakness = {
+  rank: number
+  op: OpKey
+  band_a_min: number
+  band_a_max: number
+  band_b_min: number
+  band_b_max: number
+  avg_latency_ms: number
+  sample_count: number
+}
+
+const OP_LABELS: Record<OpKey, string> = {
+  add: 'Addition',
+  sub: 'Subtraction',
+  mul: 'Multiplication',
+  div: 'Division',
+}
+
+const OP_SYMBOLS: Record<OpKey, string> = {
+  add: '+',
+  sub: '−',
+  mul: '×',
+  div: '÷',
+}
+
+function buildDrillConfig(w: Weakness): SessionConfig {
+  const enabled_ops = { add: false, sub: false, mul: false, div: false, [w.op]: true }
+  const base = { ...DEFAULT_CONFIG, mode: 'targeted_drill' as const, enabled_ops }
+  if (w.op === 'add' || w.op === 'sub') {
+    return {
+      ...base,
+      ranges: {
+        ...DEFAULT_CONFIG.ranges,
+        add: { min_a: w.band_a_min, max_a: w.band_a_max, min_b: w.band_b_min, max_b: w.band_b_max },
+        sub: { min_x: w.band_a_min, max_x: w.band_a_max, min_y: w.band_b_min, max_y: w.band_b_max },
+      },
+    }
+  }
+  return {
+    ...base,
+    ranges: {
+      ...DEFAULT_CONFIG.ranges,
+      mul: { min_a: w.band_a_min, max_a: w.band_a_max, min_b: w.band_b_min, max_b: w.band_b_max },
+      div: { min_m: w.band_a_min, max_m: w.band_a_max, min_n: w.band_b_min, max_n: w.band_b_max },
+    },
+  }
+}
+
 function ScoreChart({ data }: { data: DayScore[] }) {
   const W = 400
   const H = 120
@@ -38,12 +88,9 @@ function ScoreChart({ data }: { data: DayScore[] }) {
   const xs = data.map((_, i) =>
     padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW)
   )
-  const ys = data.map(d =>
-    padT + plotH - (d.best / maxScore) * plotH
-  )
+  const ys = data.map(d => padT + plotH - (d.best / maxScore) * plotH)
 
   const pathD = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${ys[i].toFixed(1)}`).join(' ')
-
   const yTicks = [0, Math.round(maxScore / 2), maxScore]
 
   return (
@@ -52,16 +99,8 @@ function ScoreChart({ data }: { data: DayScore[] }) {
         const y = padT + plotH - (v / maxScore) * plotH
         return (
           <g key={i}>
-            <line
-              x1={padL} y1={y} x2={W - padR} y2={y}
-              stroke="#27272a" strokeWidth="1"
-            />
-            <text
-              x={padL - 6} y={y + 4}
-              fill="#52525b" fontSize="10" textAnchor="end" fontFamily="monospace"
-            >
-              {v}
-            </text>
+            <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#27272a" strokeWidth="1" />
+            <text x={padL - 6} y={y + 4} fill="#52525b" fontSize="10" textAnchor="end" fontFamily="monospace">{v}</text>
           </g>
         )
       })}
@@ -69,17 +108,11 @@ function ScoreChart({ data }: { data: DayScore[] }) {
       {xs.map((x, i) => (
         <circle key={i} cx={x} cy={ys[i]} r="3" fill="#ffffff" />
       ))}
-      <text
-        x={xs[0]} y={H - 4}
-        fill="#52525b" fontSize="10" textAnchor="middle" fontFamily="monospace"
-      >
+      <text x={xs[0]} y={H - 4} fill="#52525b" fontSize="10" textAnchor="middle" fontFamily="monospace">
         {data[0].day.slice(5)}
       </text>
       {data.length > 1 && (
-        <text
-          x={xs[xs.length - 1]} y={H - 4}
-          fill="#52525b" fontSize="10" textAnchor="middle" fontFamily="monospace"
-        >
+        <text x={xs[xs.length - 1]} y={H - 4} fill="#52525b" fontSize="10" textAnchor="middle" fontFamily="monospace">
           {data[data.length - 1].day.slice(5)}
         </text>
       )}
@@ -93,6 +126,7 @@ export default function ProfilePage() {
   const [topScores, setTopScores] = useState<TopSession[]>([])
   const [chartData, setChartData] = useState<DayScore[]>([])
   const [totalGames, setTotalGames] = useState(0)
+  const [weaknesses, setWeaknesses] = useState<Weakness[]>([])
   const [loading, setLoading] = useState(true)
   const [toggling, setToggling] = useState(false)
 
@@ -105,7 +139,7 @@ export default function ProfilePage() {
 
       const userId = session.user.id
 
-      const [{ data: profileData }, { data: sessionsData }, { count }] = await Promise.all([
+      const [{ data: profileData }, { data: sessionsData }, { count }, { data: weaknessData }] = await Promise.all([
         supabase
           .from('profiles')
           .select('id, username, avatar_url, is_public')
@@ -123,6 +157,11 @@ export default function ProfilePage() {
           .select('*', { count: 'exact', head: true })
           .eq('user_id', userId)
           .eq('mode', 'ranked'),
+        supabase
+          .from('user_weaknesses')
+          .select('rank, op, band_a_min, band_a_max, band_b_min, band_b_max, avg_latency_ms, sample_count')
+          .eq('user_id', userId)
+          .order('rank', { ascending: true }),
       ])
 
       if (!profileData?.username) { router.replace('/register'); return }
@@ -130,6 +169,7 @@ export default function ProfilePage() {
       setProfile(profileData)
       setTotalGames(count ?? 0)
       setTopScores((sessionsData ?? []).slice(0, 5))
+      setWeaknesses((weaknessData ?? []) as Weakness[])
 
       const dayMap = new Map<string, number>()
       for (const s of sessionsData ?? []) {
@@ -173,6 +213,8 @@ export default function ProfilePage() {
 
   if (!profile) return null
 
+  const weaknessByRank = new Map(weaknesses.map(w => [w.rank, w]))
+
   return (
     <div className="min-h-screen bg-black text-white font-mono">
       <Nav />
@@ -209,10 +251,7 @@ export default function ProfilePage() {
           {topScores.length === 0 ? (
             <p className="text-zinc-600 text-sm">
               No ranked games yet.{' '}
-              <button
-                onClick={() => router.push('/play')}
-                className="text-zinc-400 underline"
-              >
+              <button onClick={() => router.push('/play')} className="text-zinc-400 underline">
                 Play now
               </button>
             </p>
@@ -235,6 +274,53 @@ export default function ProfilePage() {
             <ScoreChart data={chartData} />
           </div>
         )}
+
+        <div>
+          <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Targeted drills</h2>
+          <div className="space-y-2">
+            {[1, 2, 3, 4].map(rank => {
+              const w = weaknessByRank.get(rank)
+              if (!w) {
+                return (
+                  <div
+                    key={rank}
+                    className="flex items-center justify-between bg-zinc-900 border border-zinc-900 rounded px-4 py-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      <span className="text-zinc-700 text-xs w-4">#{rank}</span>
+                      <span className="text-zinc-700 text-sm">Unlock with more games</span>
+                    </div>
+                  </div>
+                )
+              }
+
+              const rangeStr = `${w.band_a_min}–${w.band_a_max} ${OP_SYMBOLS[w.op]} ${w.band_b_min}–${w.band_b_max}`
+              const latencyStr = `${(w.avg_latency_ms / 1000).toFixed(1)}s avg`
+              const configParam = encodeConfigToQuery(buildDrillConfig(w))
+
+              return (
+                <div
+                  key={rank}
+                  className="flex items-center justify-between bg-zinc-900 border border-zinc-800 rounded px-4 py-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="text-zinc-600 text-xs w-4 shrink-0">#{rank}</span>
+                    <div className="min-w-0">
+                      <p className="text-sm text-white">{OP_LABELS[w.op]}</p>
+                      <p className="text-xs text-zinc-500 mt-0.5">{rangeStr} · {latencyStr}</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => router.push(`/play?config=${configParam}`)}
+                    className="px-3 py-1 rounded text-xs font-mono bg-zinc-100 hover:bg-white text-black transition-colors shrink-0 ml-4"
+                  >
+                    Drill
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
 
         <div className="flex items-center justify-between pt-2 border-t border-zinc-800">
           <div>
