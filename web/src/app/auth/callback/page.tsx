@@ -71,6 +71,8 @@ export default function AuthCallbackPage() {
         if (subscription) subscription.unsubscribe()
         setError('The sign-in link may have expired. Please request a new one.')
       }, 10000)
+    }).catch(() => {
+      if (alive) setError('Sign-in failed — check your connection and try again.')
     })
 
     return () => {
