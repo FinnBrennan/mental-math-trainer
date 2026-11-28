@@ -92,6 +92,7 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null)
   const [topScores, setTopScores] = useState<TopSession[]>([])
   const [chartData, setChartData] = useState<DayScore[]>([])
+  const [totalGames, setTotalGames] = useState(0)
   const [loading, setLoading] = useState(true)
   const [toggling, setToggling] = useState(false)
 
@@ -104,7 +105,7 @@ export default function ProfilePage() {
 
       const userId = session.user.id
 
-      const [{ data: profileData }, { data: sessionsData }] = await Promise.all([
+      const [{ data: profileData }, { data: sessionsData }, { count }] = await Promise.all([
         supabase
           .from('profiles')
           .select('id, username, avatar_url, is_public')
@@ -117,11 +118,17 @@ export default function ProfilePage() {
           .eq('mode', 'ranked')
           .order('score', { ascending: false })
           .limit(200),
+        supabase
+          .from('sessions')
+          .select('*', { count: 'exact', head: true })
+          .eq('user_id', userId)
+          .eq('mode', 'ranked'),
       ])
 
       if (!profileData?.username) { router.replace('/register'); return }
 
       setProfile(profileData)
+      setTotalGames(count ?? 0)
       setTopScores((sessionsData ?? []).slice(0, 5))
 
       const dayMap = new Map<string, number>()
@@ -191,7 +198,10 @@ export default function ProfilePage() {
               photo
             </div>
           )}
-          <p className="text-xl font-bold">{profile.username}</p>
+          <div>
+            <p className="text-xl font-bold">{profile.username}</p>
+            <p className="text-xs text-zinc-500 mt-1">{totalGames} ranked {totalGames === 1 ? 'game' : 'games'}</p>
+          </div>
         </div>
 
         <div>
