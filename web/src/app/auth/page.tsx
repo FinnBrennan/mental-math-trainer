@@ -19,8 +19,13 @@ export default function AuthPage() {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (!mounted || !session) return
       if (!session.user.is_anonymous) {
-        const { data: profile } = await supabase.from('profiles').select('username').eq('id', session.user.id).single()
+        const { data: profile, error: profileErr } = await supabase.from('profiles').select('username').eq('id', session.user.id).single()
         if (!mounted) return
+        if (profileErr && profileErr.code !== 'PGRST116') {
+          // Query failed — user is authenticated, safer to send to /play
+          router.replace('/play')
+          return
+        }
         router.replace(profile?.username ? '/play' : '/register')
         return
       }

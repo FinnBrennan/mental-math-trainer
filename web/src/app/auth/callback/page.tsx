@@ -26,6 +26,7 @@ export default function AuthCallbackPage() {
         .select('username')
         .eq('id', session.user.id)
         .single()
+      if (!alive) return
       if (profileErr && profileErr.code !== 'PGRST116') {
         // Query failed — user is authenticated, safer to send to /play
         router.replace('/play')

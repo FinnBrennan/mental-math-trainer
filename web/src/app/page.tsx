@@ -39,6 +39,11 @@ export default function Page() {
       setDaily((d as LeaderboardRow[]) ?? [])
       setLoadingBoards(false)
     })
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setIsAuthed(!!session && !session.user.is_anonymous)
+    })
+    return () => subscription.unsubscribe()
   }, [])
 
   return (

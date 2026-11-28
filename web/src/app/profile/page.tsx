@@ -101,7 +101,7 @@ function ScoreChart({ data }: { data: DayScore[] }) {
   const maxScore = Math.max(...data.map(d => d.best), 10)
 
   const xs = data.map((_, i) =>
-    padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW)
+    padL + (i / (data.length - 1)) * plotW
   )
   const ys = data.map(d => padT + plotH - (d.best / maxScore) * plotH)
 

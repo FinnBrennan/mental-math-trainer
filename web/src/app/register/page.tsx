@@ -63,7 +63,6 @@ export default function RegisterPage() {
     setSubmitError('')
     setFile(f)
     if (f) {
-      if (preview) URL.revokeObjectURL(preview)
       setPreview(URL.createObjectURL(f))
     } else {
       setPreview(null)
@@ -88,7 +87,7 @@ export default function RegisterPage() {
     try {
       const supabase = createClient()
       const { data: { user } } = await supabase.auth.getUser()
-      if (!user) { setState('error'); setSubmitError('Not authenticated.'); return }
+      if (!user) { setState('idle'); setSubmitError('Not authenticated.'); return }
 
       let avatarUrl: string | undefined
       if (file) {
@@ -123,7 +122,7 @@ export default function RegisterPage() {
         .upsert({ id: user.id, username, ...(avatarUrl ? { avatar_url: avatarUrl } : {}) })
 
       if (updateErr) {
-        setState('error')
+        setState('idle')
         setSubmitError(
           updateErr.code === '23505' ? 'Username already taken.' : updateErr.message
         )
@@ -132,7 +131,7 @@ export default function RegisterPage() {
 
       router.push('/play')
     } catch {
-      setState('error')
+      setState('idle')
       setSubmitError('Something went wrong. Please try again.')
     }
   }

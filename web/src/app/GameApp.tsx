@@ -55,7 +55,7 @@ export function GameApp({ configParam }: Props) {
 
   const [phase, setPhase] = useState<'idle' | 'playing' | 'submitting' | 'results'>('idle')
   const [config, setConfig] = useState<SessionConfig>(initialConfig)
-  const [configFallback] = useState(hadConfigFallback)
+  const [configFallback, setConfigFallback] = useState(hadConfigFallback)
   const [score, setScore] = useState(0)
   const [timeRemaining, setTimeRemaining] = useState(initialConfig.duration_sec)
   const [currentProblem, setCurrentProblem] = useState<Problem | null>(null)
@@ -159,7 +159,7 @@ export function GameApp({ configParam }: Props) {
       ?.submitSession(configAtStartRef.current, seedRef.current)
       ?? Promise.resolve()
 
-    let submitTimeoutId: ReturnType<typeof setTimeout>
+    let submitTimeoutId: ReturnType<typeof setTimeout> | undefined
     const timeoutPromise = new Promise<void>((_, reject) => {
       submitTimeoutId = setTimeout(() => reject(new Error('submit_timeout')), 10000)
     })
@@ -196,6 +196,7 @@ export function GameApp({ configParam }: Props) {
   const startGame = useCallback(async () => {
     if (!playerId) return
 
+    setConfigFallback(false)
     // Don't clear persistent warnings like offline mode
     if (playerId !== 'offline') setError(null)
     hasEndedRef.current = false
