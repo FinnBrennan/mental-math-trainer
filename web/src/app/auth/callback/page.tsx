@@ -11,6 +11,7 @@ export default function AuthCallbackPage() {
 
   useEffect(() => {
     const supabase = createClient()
+    let alive = true
     let redirected = false
     let subscription: { unsubscribe: () => void } | null = null
     let timeout: ReturnType<typeof setTimeout> | null = null
@@ -20,15 +21,21 @@ export default function AuthCallbackPage() {
       redirected = true
       if (timeout) clearTimeout(timeout)
       if (subscription) subscription.unsubscribe()
-      const { data: profile } = await supabase
+      const { data: profile, error: profileErr } = await supabase
         .from('profiles')
         .select('username')
         .eq('id', session.user.id)
         .single()
+      if (profileErr && profileErr.code !== 'PGRST116') {
+        // Query failed — user is authenticated, safer to send to /play
+        router.replace('/play')
+        return
+      }
       router.replace(profile?.username ? '/play' : '/register')
     }
 
     supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!alive) return  // already unmounted, don't create refs
       if (session) {
         handleSession(session)
         return
@@ -41,11 +48,14 @@ export default function AuthCallbackPage() {
       })
       subscription = data.subscription
       timeout = setTimeout(() => {
+        redirected = true
+        if (subscription) subscription.unsubscribe()
         setError('The sign-in link may have expired. Please request a new one.')
       }, 10000)
     })
 
     return () => {
+      alive = false
       redirected = true
       if (subscription) subscription.unsubscribe()
       if (timeout) clearTimeout(timeout)

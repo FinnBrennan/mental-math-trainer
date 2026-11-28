@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { createClient } from '../../lib/supabase/client'
 
 type State = 'idle' | 'loading' | 'error'
@@ -35,22 +36,38 @@ export default function RegisterPage() {
     })
   }, [])
 
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview)
+    }
+  }, [preview])
+
   function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0] ?? null
     if (f) {
       if (!f.type.startsWith('image/')) {
         setSubmitError('Please select an image file.')
+        setFile(null)
+        setPreview(null)
+        if (fileInputRef.current) fileInputRef.current.value = ''
         return
       }
       if (f.size > 5 * 1024 * 1024) {
         setSubmitError('Image must be under 5 MB.')
+        setFile(null)
+        setPreview(null)
+        if (fileInputRef.current) fileInputRef.current.value = ''
         return
       }
     }
     setSubmitError('')
     setFile(f)
-    if (f) setPreview(URL.createObjectURL(f))
-    else setPreview(null)
+    if (f) {
+      if (preview) URL.revokeObjectURL(preview)
+      setPreview(URL.createObjectURL(f))
+    } else {
+      setPreview(null)
+    }
   }
 
   function validateUsername(val: string): string {
@@ -88,6 +105,7 @@ export default function RegisterPage() {
           setSubmitError('Photo upload failed — please try again or submit without a photo.')
           setFile(null)
           setPreview(null)
+          if (fileInputRef.current) fileInputRef.current.value = ''
           return
         }
       }
@@ -102,8 +120,7 @@ export default function RegisterPage() {
 
       const { error: updateErr } = await supabase
         .from('profiles')
-        .update({ username, ...(avatarUrl ? { avatar_url: avatarUrl } : {}) })
-        .eq('id', user.id)
+        .upsert({ id: user.id, username, ...(avatarUrl ? { avatar_url: avatarUrl } : {}) })
 
       if (updateErr) {
         setState('error')
@@ -167,9 +184,9 @@ export default function RegisterPage() {
           {state === 'loading' ? 'Setting up…' : 'Continue'}
         </button>
 
-        <a href="/" className="text-zinc-600 hover:text-zinc-400 text-sm font-mono block text-center">
+        <Link href="/" className="text-zinc-600 hover:text-zinc-400 text-sm font-mono block text-center">
           ← Back to home
-        </a>
+        </Link>
       </form>
     </div>
   )

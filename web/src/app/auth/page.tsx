@@ -14,20 +14,23 @@ export default function AuthPage() {
   const [errorMsg, setErrorMsg] = useState('')
 
   useEffect(() => {
+    let mounted = true
     const supabase = createClient()
     supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (!session) return
+      if (!mounted || !session) return
       if (!session.user.is_anonymous) {
         const { data: profile } = await supabase.from('profiles').select('username').eq('id', session.user.id).single()
+        if (!mounted) return
         router.replace(profile?.username ? '/play' : '/register')
         return
       }
       try {
         localStorage.setItem('pre_auth_anon_id', session.user.id)
       } catch {
-        // Storage unavailable — anon merge will be skipped, not critical
+        // Storage unavailable — anon merge will be skipped
       }
     })
+    return () => { mounted = false }
   }, [router])
 
   async function handleSubmit(e: React.FormEvent) {

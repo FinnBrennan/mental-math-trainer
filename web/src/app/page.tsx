@@ -18,7 +18,8 @@ export default function Page() {
   const [allTime, setAllTime] = useState<LeaderboardRow[]>([])
   const [daily, setDaily] = useState<LeaderboardRow[]>([])
   const [loadingBoards, setLoadingBoards] = useState(true)
-  const [boardError, setBoardError] = useState(false)
+  const [allTimeError, setAllTimeError] = useState(false)
+  const [dailyError, setDailyError] = useState(false)
   const [isAuthed, setIsAuthed] = useState(false)
 
   useEffect(() => {
@@ -32,11 +33,8 @@ export default function Page() {
       supabase.rpc('get_leaderboard', { p_period: 'alltime', p_limit: 10 }),
       supabase.rpc('get_leaderboard', { p_period: 'daily', p_limit: 10 }),
     ]).then(([{ data: at, error: atErr }, { data: d, error: dErr }]) => {
-      if (atErr) console.error('Leaderboard alltime error:', atErr)
-      if (dErr) console.error('Leaderboard daily error:', dErr)
-      if (atErr || dErr) {
-        setBoardError(true)
-      }
+      if (atErr) { console.error('Leaderboard alltime error:', atErr); setAllTimeError(true) }
+      if (dErr) { console.error('Leaderboard daily error:', dErr); setDailyError(true) }
       setAllTime((at as LeaderboardRow[]) ?? [])
       setDaily((d as LeaderboardRow[]) ?? [])
       setLoadingBoards(false)
@@ -49,7 +47,6 @@ export default function Page() {
       <main className="flex-1 flex flex-col items-center px-6 py-8 gap-12">
 
         <div className="flex flex-col items-center gap-3">
-          <h1 className="text-2xl font-bold font-mono text-white">Mental Math Trainer</h1>
           <p className="text-zinc-500 text-sm font-mono">How fast can you go?</p>
           <button
             onClick={() => router.push('/play')}
@@ -60,8 +57,8 @@ export default function Page() {
         </div>
 
         <div className="w-full max-w-2xl grid grid-cols-1 sm:grid-cols-2 gap-8">
-          <LeaderboardTable title="All-time" rows={allTime} loading={loadingBoards} error={boardError} />
-          <LeaderboardTable title="Today" rows={daily} loading={loadingBoards} error={boardError} />
+          <LeaderboardTable title="All-time" rows={allTime} loading={loadingBoards} error={allTimeError} />
+          <LeaderboardTable title="Today" rows={daily} loading={loadingBoards} error={dailyError} />
         </div>
 
       </main>
@@ -69,7 +66,7 @@ export default function Page() {
   )
 }
 
-function LeaderboardTable({ title, rows, loading, error }: { title: string; rows: LeaderboardRow[]; loading: boolean; error: boolean }) {
+function LeaderboardTable({ title, rows, loading, error }: { title: string; rows: LeaderboardRow[]; loading: boolean; error?: boolean }) {
   return (
     <div>
       <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">{title}</h2>

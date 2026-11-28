@@ -159,9 +159,10 @@ export function GameApp({ configParam }: Props) {
       ?.submitSession(configAtStartRef.current, seedRef.current)
       ?? Promise.resolve()
 
-    const timeoutPromise = new Promise<void>((_, reject) =>
-      setTimeout(() => reject(new Error('submit_timeout')), 10000)
-    )
+    let submitTimeoutId: ReturnType<typeof setTimeout>
+    const timeoutPromise = new Promise<void>((_, reject) => {
+      submitTimeoutId = setTimeout(() => reject(new Error('submit_timeout')), 10000)
+    })
 
     Promise.race([submitPromise, timeoutPromise])
       .catch((err: unknown) => {
@@ -172,6 +173,7 @@ export function GameApp({ configParam }: Props) {
           : 'Score could not be saved — check your connection.')
       })
       .finally(() => {
+        clearTimeout(submitTimeoutId)
         setPhase('results')
       })
   }, [])
@@ -615,6 +617,11 @@ export function GameApp({ configParam }: Props) {
               <p className="font-mono text-zinc-500 text-sm uppercase tracking-widest">Score</p>
               <p className="font-mono font-bold text-zinc-100 text-8xl tabular-nums">{score}</p>
               {error && <p className="font-mono text-yellow-400 text-xs text-center">{error}</p>}
+              {configFallback && (
+                <p className="font-mono text-yellow-400 text-xs text-center">
+                  Drill config could not be loaded — this was a standard game.
+                </p>
+              )}
             </div>
 
             <div className="flex flex-col gap-3 items-center">
