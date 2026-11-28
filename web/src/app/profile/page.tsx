@@ -242,7 +242,16 @@ export default function ProfilePage() {
           )}
           <div>
             <p className="text-xl font-bold">{profile.username}</p>
-            <p className="text-xs text-zinc-500 mt-1">{totalGames} ranked {totalGames === 1 ? 'game' : 'games'}</p>
+            <div className="flex gap-6 mt-2">
+              <div>
+                <p className="text-xs text-zinc-600">Personal best</p>
+                <p className="text-white font-bold text-lg">{topScores[0]?.score ?? '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-zinc-600">Ranked games</p>
+                <p className="text-white font-bold text-lg">{totalGames}</p>
+              </div>
+            </div>
           </div>
         </div>
 
