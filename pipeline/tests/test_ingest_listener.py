@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock, call
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock, MagicMock
 
 import duckdb
 import pytest
-from psycopg.rows import dict_row
 
 from mental_math.ingest.listener import _backfill_user, _ingest_session
 from mental_math.ingest.store import ensure_schema, is_backfilled, mark_backfilled
@@ -25,7 +24,7 @@ USER = "aaaaaaaa-0000-0000-0000-000000000001"
 SID1 = "bbbbbbbb-0000-0000-0000-000000000001"
 SID2 = "bbbbbbbb-0000-0000-0000-000000000002"
 
-_NOW = datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 11, 29, 12, 0, 0, tzinfo=UTC)
 
 
 def _session(sid):

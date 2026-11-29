@@ -4,8 +4,8 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from mental_math.ingest.store import ensure_schema, write_problems, write_session
 from mental_math.features import compute_latency_bands
+from mental_math.ingest.store import ensure_schema, write_problems, write_session
 
 USER = "cccccccc-0000-0000-0000-000000000001"
 SESSION_ID = "dddddddd-0000-0000-0000-000000000001"

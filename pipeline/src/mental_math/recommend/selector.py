@@ -13,9 +13,9 @@ Reward definition (called from update_arms after each session):
 """
 from __future__ import annotations
 
+import duckdb
 import numpy as np
 import pandas as pd
-import duckdb
 
 from ..features.latency_bands import _BAND_CONFIG
 

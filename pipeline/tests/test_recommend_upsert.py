@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, call, MagicMock
+from unittest.mock import AsyncMock
 
 import duckdb
-import pandas as pd
 import pytest
 
 from mental_math.ingest.store import ensure_schema, write_problems, write_session

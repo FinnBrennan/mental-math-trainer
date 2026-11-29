@@ -10,6 +10,7 @@ import duckdb
 import psycopg
 from psycopg.rows import dict_row
 
+from ..recommend.upsert import upsert_weaknesses
 from .store import (
     ensure_schema,
     is_backfilled,
@@ -17,7 +18,6 @@ from .store import (
     write_problems,
     write_session,
 )
-from ..recommend.upsert import upsert_weaknesses
 
 logger = logging.getLogger(__name__)
 

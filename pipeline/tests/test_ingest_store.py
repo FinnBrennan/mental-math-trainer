@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import duckdb
 import pytest
@@ -22,7 +22,7 @@ SESSION = {
     "ruleset": "default_v1",
     "score": 42,
     "duration_s": 120,
-    "started_at": datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc),
+    "started_at": datetime(2026, 11, 29, 12, 0, 0, tzinfo=UTC),
     "seed": 123456,
     "app_version": "0.1.0",
     "settings": {"duration_sec": 120, "enabled_ops": {"add": True, "sub": True, "mul": True, "div": True}},

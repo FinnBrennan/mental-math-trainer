@@ -1,23 +1,26 @@
 """Tests for MAD outlier filtering, EWMA recency weighting, and p90 tail latency."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-import numpy as np
 import duckdb
+import numpy as np
+import pandas as pd
 import pytest
 
-from mental_math.ingest.store import ensure_schema, write_problems, write_session
 from mental_math.features import compute_latency_bands
-from mental_math.features.latency_bands import _mad_filter, _ewma_weights, HALF_LIFE_DAYS
-
-import pandas as pd
+from mental_math.features.latency_bands import (
+    HALF_LIFE_DAYS,
+    _ewma_weights,
+    _mad_filter,
+)
+from mental_math.ingest.store import ensure_schema, write_problems, write_session
 
 USER = "dddddddd-0000-0000-0000-000000000001"
 SID  = "eeeeeeee-0000-0000-0000-000000000001"
 SID2 = "eeeeeeee-0000-0000-0000-000000000002"
 
-_NOW = datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 11, 29, 12, 0, 0, tzinfo=UTC)
 _OLD = _NOW - timedelta(days=180)
 
 

@@ -1,13 +1,13 @@
 """Tests for the Thompson Sampling drill selector."""
 from __future__ import annotations
 
+import duckdb
 import numpy as np
 import pandas as pd
-import duckdb
 import pytest
 
-from mental_math.ingest.store import ensure_schema, write_problems, write_session
 from mental_math.features import compute_latency_bands
+from mental_math.ingest.store import ensure_schema, write_problems, write_session
 from mental_math.models import rank_weaknesses
 from mental_math.recommend.selector import select_drills, update_arms
 

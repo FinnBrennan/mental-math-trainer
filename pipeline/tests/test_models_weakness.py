@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import pandas as pd
-import numpy as np
-import pytest
 
 from mental_math.models import rank_weaknesses
 
