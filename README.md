@@ -1,97 +1,95 @@
-# mental-math-trainer
+# Mental Math Trainer
 
-A Zetamac-style mental-arithmetic speed trainer for quant interview prep. It logs every problem at keystroke level, models where each player loses time by problem type, and generates targeted drills to fix it.
+A competitive mental arithmetic speed trainer with an adaptive practice engine. Play ranked games, identify your slowest number bands, drill them, and track whether you actually got faster.
 
-> **Status:** early development. See the roadmap below for what's built and what's planned.
+**Live → [mental-math-trainer.vercel.app](https://mental-math-trainer.vercel.app)**
 
-## Why
+---
 
-Arithmetic speed tests are a standard part of trading and quant interviews. Most trainers only track your final score. This project focuses on **diagnosis and prescription**:
+## What it does
 
-- **Where** you lose time (e.g. ×7 and ×8, subtraction with borrows)
-- **How much** each weakness costs you, in expected seconds lost per round
-- **What to drill**, with practice weighted toward your highest-cost weaknesses
-- **Whether it worked**, by measuring latency before and after drilling
+Standard arithmetic trainers tell you your final score. This one tells you *why* your score is what it is and *what to do about it*.
+
+After each game, a data pipeline analyses your full problem history to find which number ranges are costing you the most time. It then recommends up to four targeted drills — and after you practice, shows you the before/after split.
+
+---
 
 ## Architecture
 
 ```
-Browser game (Next.js) ──raw events──▶ Postgres (Supabase)
-                                            │
-                          Python pipeline (scheduled + on-demand)
-                          ingest → staging → features → models
-                                (DuckDB for transforms)
-                                            │
-                                     Postgres marts
-                                            │
-                              Dashboard reads model outputs
+┌─────────────────────────────────────────────────────────────┐
+│                      Browser (Next.js)                       │
+│           ranked game · profile · targeted drills            │
+└──────────────────────────┬──────────────────────────────────┘
+                           │  session + problems
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│                   Supabase Postgres                          │
+│        sessions · problems · profiles · user_weaknesses      │
+└──────────────────────────┬──────────────────────────────────┘
+                           │  LISTEN/NOTIFY
+                           ▼
+┌─────────────────────────────────────────────────────────────┐
+│              Python Pipeline  (Fly.io, always-on)            │
+│                                                              │
+│  Ingest ──► DuckDB                                           │
+│               │                                              │
+│               ├─ MAD outlier filter                          │
+│               │    drop |latency − median| > 3×MAD           │
+│               │                                              │
+│               ├─ EWMA recency weighting                      │
+│               │    30-day half-life; recent reps count more  │
+│               │                                              │
+│               ├─ p90 tail latency per band                   │
+│               │                                              │
+│               ├─ Bayesian weakness score                     │
+│               │    z-score × n/(n+5) confidence shrinkage    │
+│               │                                              │
+│               └─ Thompson Sampling recommendation            │
+│                    Beta(α,β) arm per band                    │
+│                    α += struggling count                     │
+│                    β += improvement count                    │
+│                    sample θ, pick top-4                      │
+│                                                              │
+│  Write ──► user_weaknesses (Postgres)                        │
+│            avg_latency_ms · baseline_avg_ms · improvement_pct│
+└─────────────────────────────────────────────────────────────┘
 ```
 
-| Layer | Tech | Role |
-|---|---|---|
-| Game & dashboard | Next.js, TypeScript | Accurate client-side timing, charts, auth UI |
-| Storage | Postgres (Supabase) | System of record, auth, row-level security |
-| Pipeline | Python, DuckDB | Feature engineering, modelling, recommendations |
-| CI | GitHub Actions | Lint, type-check, tests, build on every PR |
+**Why DuckDB?** Postgres is the system of record. DuckDB is the analytics layer — columnar, vectorised, runs the full feature computation in-process without touching the production database mid-flight. The two databases have different jobs.
 
-## Game rules
+---
 
-Default (ranked) settings match Zetamac so scores are comparable:
+## Stack
 
-- **Addition:** (2–100) + (2–100)
-- **Subtraction:** addition problems in reverse
-- **Multiplication:** (2–12) × (2–100)
-- **Division:** multiplication problems in reverse
-- **Duration:** 120 seconds
+| | |
+|---|---|
+| Frontend | Next.js 15, TypeScript, Tailwind CSS |
+| Auth & storage | Supabase (Postgres + Auth + RLS) |
+| Pipeline | Python 3.12 · DuckDB · pandas · NumPy · psycopg3 |
+| Deployment | Vercel (web) · Fly.io (pipeline, persistent encrypted volume) |
+| CI/CD | GitHub Actions — lint + test on PR, auto-deploy to Fly.io on merge |
 
-Only rounds played with default settings count towards ranked stats. Practice rounds are logged separately so drill effectiveness can be measured.
+---
 
-## Planned analysis
+## Pipeline in detail
 
-- **Category latency with shrinkage:** empirical Bayes estimates per problem category, so small samples don't produce false weaknesses
-- **Expected seconds lost per round:** frequency in a ranked round × excess latency
-- **Latency feature model:** what actually slows you down (carries, factor, digit count, fatigue, time of day), validated on held-out later sessions
-- **Learning curves:** power-law fit per category with projected scores
-- **Adaptive drill selection:** practice sampled in proportion to expected score gain
+Every completed game triggers a Postgres `NOTIFY`. The Fly.io service picks it up immediately and runs:
 
-## Roadmap
+1. **Ingest** — bulk-loads the user's full problem history from Postgres into DuckDB; subsequent calls are incremental
+2. **MAD outlier filter** — removes distracted responses (`|latency − median| > 3 × MAD` per band) so a single tab-switch doesn't inflate a band's average permanently
+3. **EWMA weighting** — exponential decay with a 30-day half-life; a rep from six months ago matters far less than one from yesterday
+4. **p90 tail latency** — alongside the weighted mean, tracks the 90th-percentile response time per band to catch high-variance weak spots
+5. **Bayesian weakness score** — computes a cross-band z-score then applies confidence shrinkage `n / (n + 5)`: bands with few observations can't rank above well-evidenced ones
+6. **Thompson Sampling** — maintains a Beta distribution arm per (user, op, band); `α` increments when a user is still struggling in that band, `β` when they've improved; sampling `θ ~ Beta(α, β)` and picking the top four balances showing known weak bands against surfacing neglected ones
+7. **Improvement tracking** — snapshots band averages to `band_history` after each run; the next run computes `(prev_avg − current_avg) / prev_avg × 100` and writes `baseline_avg_ms` + `improvement_pct` to Postgres so the UI can show `2.3s → 1.8s ↓22%`
 
-- [x] Repo scaffold, local Supabase stack, CI
-- [ ] Database schema and row-level security policies
-- [ ] Game with keystroke-level event logging
-- [ ] Auth (guest play + accounts)
-- [ ] Activity heatmap and daily-best charts
-- [ ] Pipeline: staging and feature layers
-- [ ] Category models and four-operation dashboard
-- [ ] Practice mode with recommended drills
-- [ ] Learning curves and latency model write-up
+---
 
-## Local development
-
-**Requirements:** Docker Desktop, Node 20+, pnpm, uv, Supabase CLI
+## Tests
 
 ```bash
-supabase start                 # local Postgres, auth, Studio
-cd web && pnpm install && pnpm dev       # http://localhost:3000
-cd pipeline && uv sync && uv run pytest
+cd pipeline
+uv run pytest        # 127 tests
+uv run ruff check .
 ```
-
-Copy `web/.env.example` to `web/.env.local` and `pipeline/.env.example` to `pipeline/.env`, then fill both from `supabase status -o env`.
-
-## Repo layout
-
-```
-web/          Next.js game + dashboard
-pipeline/     Python package: ingest, features, models, recommend
-supabase/     Migrations and local config (schema as code)
-notebooks/    Exploratory analysis
-docs/         Design notes
-```
-
-## Disclaimer
-
-Not affiliated with Zetamac. "Zetamac" is referenced only to describe the game format and default settings.
-
-## License
-
-AGPL-3.0
