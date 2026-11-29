@@ -1,90 +1,32 @@
 # Mental Math Trainer
 
-A competitive mental arithmetic speed trainer with an adaptive practice engine. Play ranked games, identify your slowest number bands, drill them, and track whether you actually got faster.
+https://finns-zetamac.vercel.app
 
-**Live → [finns-zetamac.vercel.app](https://finns-zetamac.vercel.app)**
+A Zetamac-style mental arithmetic trainer. You play timed rounds of addition, subtraction, multiplication and division — same number ranges as Zetamac so scores are comparable. The interesting part is what happens after you play.
 
----
+## The idea
 
-## What it does
+Most arithmetic trainers tell you your score. This one tries to tell you *why* your score is what it is. After each game, a pipeline analyses your full problem history to find which number bands are actually costing you time, recommends drills to fix the worst ones, and then tracks whether you got faster.
 
-Standard arithmetic trainers tell you your final score. This one tells you *why* your score is what it is and *what to do about it*.
+## How it works
 
-After each game, a data pipeline analyses your full problem history to find which number ranges are costing you the most time. It then recommends up to four targeted drills — and after you practice, shows you the before/after split.
+When you finish a game, the session gets saved to Postgres. A Python service running on Fly.io picks up a NOTIFY event and processes your history through DuckDB:
 
----
+- **MAD outlier filtering** — drops responses where `|latency − median| > 3×MAD` per band. One tab-switch shouldn't permanently inflate a band's average.
+- **EWMA weighting** — recent problems count more. 30-day half-life exponential decay so a practice session from six months ago doesn't dilute today's data.
+- **Bayesian weakness scoring** — z-score across bands with shrinkage `n/(n+5)`. Bands with only two observations can't rank above well-evidenced ones just because those two happened to be slow.
+- **Thompson Sampling** — a Beta distribution arm per (op, band). Alpha increments when you're still struggling in a band, beta when you've improved. Sample θ ~ Beta(α,β) and pick the top four. This balances drilling known weaknesses against surfacing bands you haven't touched in a while.
+- **Improvement tracking** — snapshots band averages each run. The next run computes `(prev − current) / prev × 100` so the drill card can show something like `2.3s → 1.8s ↓22%` after you practice.
 
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                      Browser (Next.js)                       │
-│           ranked game · profile · targeted drills            │
-└──────────────────────────┬──────────────────────────────────┘
-                           │  session + problems
-                           ▼
-┌─────────────────────────────────────────────────────────────┐
-│                   Supabase Postgres                          │
-│        sessions · problems · profiles · user_weaknesses      │
-└──────────────────────────┬──────────────────────────────────┘
-                           │  LISTEN/NOTIFY
-                           ▼
-┌─────────────────────────────────────────────────────────────┐
-│              Python Pipeline  (Fly.io, always-on)            │
-│                                                              │
-│  Ingest ──► DuckDB                                           │
-│               │                                              │
-│               ├─ MAD outlier filter                          │
-│               │    drop |latency − median| > 3×MAD           │
-│               │                                              │
-│               ├─ EWMA recency weighting                      │
-│               │    30-day half-life; recent reps count more  │
-│               │                                              │
-│               ├─ p90 tail latency per band                   │
-│               │                                              │
-│               ├─ Bayesian weakness score                     │
-│               │    z-score × n/(n+5) confidence shrinkage    │
-│               │                                              │
-│               └─ Thompson Sampling recommendation            │
-│                    Beta(α,β) arm per band                    │
-│                    α += struggling count                     │
-│                    β += improvement count                    │
-│                    sample θ, pick top-4                      │
-│                                                              │
-│  Write ──► user_weaknesses (Postgres)                        │
-│            avg_latency_ms · baseline_avg_ms · improvement_pct│
-└─────────────────────────────────────────────────────────────┘
-```
-
-**Why DuckDB?** Postgres is the system of record. DuckDB is the analytics layer — columnar, vectorised, runs the full feature computation in-process without touching the production database mid-flight. The two databases have different jobs.
-
----
+The reason for DuckDB rather than doing all of this in Postgres: Postgres is the system of record. DuckDB is a columnar analytics engine that runs in-process — it's the right tool for the feature computation step and keeps that logic cleanly separated from the production database.
 
 ## Stack
 
-| | |
-|---|---|
-| Frontend | Next.js 15, TypeScript, Tailwind CSS |
-| Auth & storage | Supabase (Postgres + Auth + RLS) |
-| Pipeline | Python 3.12 · DuckDB · pandas · NumPy · psycopg3 |
-| Deployment | Vercel (web) · Fly.io (pipeline, persistent encrypted volume) |
-| CI/CD | GitHub Actions — lint + test on PR, auto-deploy to Fly.io on merge |
-
----
-
-## Pipeline in detail
-
-Every completed game triggers a Postgres `NOTIFY`. The Fly.io service picks it up immediately and runs:
-
-1. **Ingest** — bulk-loads the user's full problem history from Postgres into DuckDB; subsequent calls are incremental
-2. **MAD outlier filter** — removes distracted responses (`|latency − median| > 3 × MAD` per band) so a single tab-switch doesn't inflate a band's average permanently
-3. **EWMA weighting** — exponential decay with a 30-day half-life; a rep from six months ago matters far less than one from yesterday
-4. **p90 tail latency** — alongside the weighted mean, tracks the 90th-percentile response time per band to catch high-variance weak spots
-5. **Bayesian weakness score** — computes a cross-band z-score then applies confidence shrinkage `n / (n + 5)`: bands with few observations can't rank above well-evidenced ones
-6. **Thompson Sampling** — maintains a Beta distribution arm per (user, op, band); `α` increments when a user is still struggling in that band, `β` when they've improved; sampling `θ ~ Beta(α, β)` and picking the top four balances showing known weak bands against surfacing neglected ones
-7. **Improvement tracking** — snapshots band averages to `band_history` after each run; the next run computes `(prev_avg − current_avg) / prev_avg × 100` and writes `baseline_avg_ms` + `improvement_pct` to Postgres so the UI can show `2.3s → 1.8s ↓22%`
-
----
+- **Frontend** — Next.js 15, TypeScript, Tailwind, Supabase Auth
+- **Database** — Supabase Postgres with row-level security
+- **Pipeline** — Python 3.12, DuckDB, pandas, NumPy, psycopg3
+- **Infra** — Vercel for the web app, Fly.io for the pipeline with a persistent encrypted volume for DuckDB
+- **CI** — GitHub Actions, lints and tests on every PR, auto-deploys the pipeline to Fly.io on merge to main
 
 ## Tests
 
