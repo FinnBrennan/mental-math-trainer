@@ -34,6 +34,7 @@ type Weakness = {
   band_b_max: number
   avg_latency_ms: number
   sample_count: number
+  improvement_pct: number | null
 }
 
 const OP_LABELS: Record<OpKey, string> = {
@@ -183,7 +184,7 @@ export default function ProfilePage() {
             .eq('mode', 'ranked'),
           supabase
             .from('user_weaknesses')
-            .select('rank, op, band_a_min, band_a_max, band_b_min, band_b_max, avg_latency_ms, sample_count')
+            .select('rank, op, band_a_min, band_a_max, band_b_min, band_b_max, avg_latency_ms, sample_count, improvement_pct')
             .eq('user_id', userId)
             .order('rank', { ascending: true }),
           supabase
@@ -359,6 +360,14 @@ export default function ProfilePage() {
               const rangeStr = `${w.band_a_min}–${w.band_a_max} ${OP_SYMBOLS[w.op]} ${w.band_b_min}–${w.band_b_max}`
               const latencyStr = `${(w.avg_latency_ms / 1000).toFixed(1)}s avg`
               const configParam = encodeURIComponent(encodeConfigToQuery(buildDrillConfig(w)))
+              const imp = w.improvement_pct
+              const impLabel = imp != null
+                ? imp > 0
+                  ? `↓ ${Math.round(imp)}%`
+                  : imp < -1
+                  ? `↑ ${Math.round(Math.abs(imp))}%`
+                  : null
+                : null
 
               return (
                 <div
@@ -369,7 +378,14 @@ export default function ProfilePage() {
                     <span className="text-zinc-600 text-xs w-4 shrink-0">#{rank}</span>
                     <div className="min-w-0">
                       <p className="text-sm text-white">{OP_LABELS[w.op]}</p>
-                      <p className="text-xs text-zinc-500 mt-0.5">{rangeStr} · {latencyStr}</p>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        {rangeStr} · {latencyStr}
+                        {impLabel && (
+                          <span className={`ml-2 ${imp! > 0 ? 'text-emerald-400' : 'text-zinc-600'}`}>
+                            {impLabel}
+                          </span>
+                        )}
+                      </p>
                     </div>
                   </div>
                   <button
