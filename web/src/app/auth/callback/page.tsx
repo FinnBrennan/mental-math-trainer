@@ -40,17 +40,17 @@ export default function AuthCallbackPage() {
         profileErr = result.error
       } catch {
         if (!alive) return
-        router.replace('/play')
+        router.replace('/profile')
         return
       }
 
       if (!alive) return
       if (profileErr && profileErr.code !== 'PGRST116') {
         // Query failed — user is authenticated, safer to send to /play
-        router.replace('/play')
+        router.replace('/profile')
         return
       }
-      router.replace(profile?.username ? '/play' : '/register')
+      router.replace(profile?.username ? '/profile' : '/register')
     }
 
     supabase.auth.getSession().then(({ data: { session } }) => {
