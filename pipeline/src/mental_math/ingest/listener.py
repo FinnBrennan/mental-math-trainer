@@ -17,6 +17,7 @@ from .store import (
     write_problems,
     write_session,
 )
+from ..recommend.upsert import upsert_weaknesses
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,12 @@ async def _backfill_user(
         user_id, len(sessions), len(problems_all),
     )
 
+    try:
+        n = await upsert_weaknesses(duck, conn, user_id)
+        logger.info("upserted %d weakness rows after backfill for user %s", n, user_id)
+    except Exception:
+        logger.exception("weakness upsert failed after backfill for user %s", user_id)
+
 
 async def _ingest_session(
     conn: psycopg.AsyncConnection,
@@ -130,6 +137,12 @@ async def _ingest_session(
         "ingested session=%s user=%s mode=%s score=%d problems=%d",
         session_id, user_id, session["mode"], session["score"], len(problems),
     )
+
+    try:
+        n = await upsert_weaknesses(duck, conn, user_id, session_id=session_id)
+        logger.info("upserted %d weakness rows for user %s", n, user_id)
+    except Exception:
+        logger.exception("weakness upsert failed for session %s", session_id)
 
 
 async def run(pg_dsn: str, duckdb_path: str) -> None:
