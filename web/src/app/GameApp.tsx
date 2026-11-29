@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef, useCallback } from 'react'
+import Link from 'next/link'
 import {
   SessionConfig,
   Problem,
@@ -61,6 +62,7 @@ export function GameApp({ configParam }: Props) {
   const [currentProblem, setCurrentProblem] = useState<Problem | null>(null)
   const [currentInput, setCurrentInput] = useState('')
   const [playerId, setPlayerId] = useState<string | null>(null)
+  const [isLoggedIn, setIsLoggedIn] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   // Refs — used in callbacks/intervals without stale closure issues
@@ -101,7 +103,10 @@ export function GameApp({ configParam }: Props) {
     ensureAnonymousSession(client)
       .then(() => client.auth.getUser())
       .then(({ data }) => {
-        if (data.user) setPlayerId(data.user.id)
+        if (data.user) {
+          setPlayerId(data.user.id)
+          setIsLoggedIn(!data.user.is_anonymous)
+        }
       })
       .catch(() => {
         setError('Auth failed — playing offline (data won\'t be saved)')
@@ -115,9 +120,11 @@ export function GameApp({ configParam }: Props) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
         setPlayerId('offline')
+        setIsLoggedIn(false)
         setError('Signed out — playing in offline mode. Scores will not be saved.')
       } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session && !session.user.is_anonymous) {
         setPlayerId(session.user.id)
+        setIsLoggedIn(true)
         setError(null)
       }
     })
@@ -638,6 +645,21 @@ export function GameApp({ configParam }: Props) {
               >
                 Change settings
               </button>
+              {isLoggedIn ? (
+                <Link
+                  href="/profile"
+                  className="px-10 py-2 rounded font-mono text-sm text-zinc-400 hover:text-zinc-100 transition-colors"
+                >
+                  Profile
+                </Link>
+              ) : (
+                <Link
+                  href="/"
+                  className="px-10 py-2 rounded font-mono text-sm text-zinc-400 hover:text-zinc-100 transition-colors"
+                >
+                  Go to home
+                </Link>
+              )}
             </div>
           </div>
         </div>
