@@ -20,9 +20,10 @@ type TopSession = {
   started_at: string | null
 }
 
-type DayScore = {
-  day: string
-  best: number
+type ChartPoint = {
+  ts: number
+  score: number
+  isOutlier: boolean
 }
 
 type Weakness = {
@@ -73,64 +74,74 @@ function buildDrillConfig(w: Weakness): SessionConfig {
   }
 }
 
-function ScoreChart({ data }: { data: DayScore[] }) {
-  const W = 400
-  const H = 120
+function ScoreChart({ data }: { data: ChartPoint[] }) {
+  if (data.length < 2) return null
 
-  if (data.length === 1) {
-    return (
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxWidth: W }}>
-        <circle cx={W / 2} cy={H / 2} r="4" fill="#ffffff" />
-        <text x={W / 2} y={H - 4} fill="#52525b" fontSize="10" textAnchor="middle" fontFamily="monospace">
-          {data[0].day.slice(5)}
-        </text>
-        <text x={W / 2} y={H / 2 - 12} fill="#a1a1aa" fontSize="11" textAnchor="middle" fontFamily="monospace">
-          {data[0].best}
-        </text>
-      </svg>
-    )
-  }
-
-  const padL = 44
-  const padR = 16
-  const padT = 16
-  const padB = 32
+  const W = 400, H = 150
+  const padL = 40, padR = 16, padT = 12, padB = 28
   const plotW = W - padL - padR
   const plotH = H - padT - padB
 
-  const maxScore = Math.max(...data.map(d => d.best), 10)
+  const scores = data.map(d => d.score)
+  const minScore = Math.min(...scores)
+  const maxScore = Math.max(...scores)
+  const scoreRange = Math.max(maxScore - minScore, 1)
 
-  const xs = data.map((_, i) =>
-    padL + (i / (data.length - 1)) * plotW
-  )
-  const ys = data.map(d => padT + plotH - (d.best / maxScore) * plotH)
+  const minTs = data[0].ts
+  const maxTs = data[data.length - 1].ts
+  const tsRange = Math.max(maxTs - minTs, 1)
 
-  const pathD = xs.map((x, i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${ys[i].toFixed(1)}`).join(' ')
-  const yTicks = [0, Math.round(maxScore / 2), maxScore]
+  const toX = (ts: number) => padL + ((ts - minTs) / tsRange) * plotW
+  const toY = (s: number) => padT + plotH - ((s - minScore) / scoreRange) * plotH
+
+  // Main line through non-outliers
+  const main = data.filter(d => !d.isOutlier)
+  const mainPath = main.length > 1
+    ? main.map((d, i) => `${i === 0 ? 'M' : 'L'}${toX(d.ts).toFixed(1)},${toY(d.score).toFixed(1)}`).join(' ')
+    : null
+
+  // Linear regression trend line (index-based x for clean slope)
+  const n = data.length
+  const sumX = (n * (n - 1)) / 2
+  const sumX2 = (n * (n - 1) * (2 * n - 1)) / 6
+  const sumY = scores.reduce((a, b) => a + b, 0)
+  const sumXY = data.reduce((a, d, i) => a + i * d.score, 0)
+  const denom = n * sumX2 - sumX * sumX
+  const slope = denom !== 0 ? (n * sumXY - sumX * sumY) / denom : 0
+  const intercept = (sumY - slope * sumX) / n
+  const ty1 = Math.max(padT, Math.min(padT + plotH, toY(intercept)))
+  const ty2 = Math.max(padT, Math.min(padT + plotH, toY(slope * (n - 1) + intercept)))
+
+  const yTicks = [minScore, Math.round((minScore + maxScore) / 2), maxScore]
+  const fmtDate = (ts: number) => new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxWidth: W }}>
-      {yTicks.map((v, i) => {
-        const y = padT + plotH - (v / maxScore) * plotH
-        return (
-          <g key={i}>
-            <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#27272a" strokeWidth="1" />
-            <text x={padL - 6} y={y + 4} fill="#52525b" fontSize="10" textAnchor="end" fontFamily="monospace">{v}</text>
-          </g>
-        )
-      })}
-      <path d={pathD} fill="none" stroke="#a1a1aa" strokeWidth="1.5" strokeLinejoin="round" />
-      {xs.map((x, i) => (
-        <circle key={i} cx={x} cy={ys[i]} r="3" fill="#ffffff" />
+      {/* Grid lines */}
+      {yTicks.map(v => (
+        <line key={v} x1={padL} y1={toY(v)} x2={W - padR} y2={toY(v)} stroke="#27272a" strokeWidth="1" />
       ))}
-      <text x={xs[0]} y={H - 4} fill="#52525b" fontSize="10" textAnchor="middle" fontFamily="monospace">
-        {data[0].day.slice(5)}
-      </text>
-      {data.length > 1 && (
-        <text x={xs[xs.length - 1]} y={H - 4} fill="#52525b" fontSize="10" textAnchor="middle" fontFamily="monospace">
-          {data[data.length - 1].day.slice(5)}
-        </text>
+      {/* Y labels */}
+      {yTicks.map(v => (
+        <text key={v} x={padL - 5} y={toY(v) + 4} fill="#52525b" fontSize="9" textAnchor="end" fontFamily="monospace">{v}</text>
+      ))}
+      {/* Trend line */}
+      <line
+        x1={toX(minTs).toFixed(1)} y1={ty1.toFixed(1)}
+        x2={toX(maxTs).toFixed(1)} y2={ty2.toFixed(1)}
+        stroke="#60a5fa" strokeWidth="1.5" strokeDasharray="4,3" opacity="0.7"
+      />
+      {/* Main line */}
+      {mainPath && (
+        <path d={mainPath} fill="none" stroke="#e4e4e7" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
       )}
+      {/* Outlier dots */}
+      {data.filter(d => d.isOutlier).map((d, i) => (
+        <circle key={i} cx={toX(d.ts).toFixed(1)} cy={toY(d.score).toFixed(1)} r="2.5" fill="#3f3f46" />
+      ))}
+      {/* X axis labels */}
+      <text x={padL} y={H - 6} fill="#52525b" fontSize="9" textAnchor="start" fontFamily="monospace">{fmtDate(minTs)}</text>
+      <text x={W - padR} y={H - 6} fill="#52525b" fontSize="9" textAnchor="end" fontFamily="monospace">{fmtDate(maxTs)}</text>
     </svg>
   )
 }
@@ -139,7 +150,7 @@ export default function ProfilePage() {
   const router = useRouter()
   const [profile, setProfile] = useState<Profile | null>(null)
   const [topScores, setTopScores] = useState<TopSession[]>([])
-  const [chartData, setChartData] = useState<DayScore[]>([])
+  const [chartData, setChartData] = useState<ChartPoint[]>([])
   const [totalGames, setTotalGames] = useState(0)
   const [weaknesses, setWeaknesses] = useState<Weakness[]>([])
   const [loading, setLoading] = useState(true)
@@ -207,16 +218,24 @@ export default function ProfilePage() {
         setTopScores(topScoresData ?? [])
         setWeaknesses((weaknessData ?? []) as Weakness[])
 
-        const dayMap = new Map<string, number>()
-        for (const s of sessionsData ?? []) {
-          const day = (s.started_at ?? '').slice(0, 10)
-          if (!day) continue
-          dayMap.set(day, Math.max(dayMap.get(day) ?? 0, s.score))
+        const sortedSessions = (sessionsData ?? [])
+          .filter(s => s.started_at)
+          .sort((a, b) => a.started_at!.localeCompare(b.started_at!))
+          .map(s => ({ ts: new Date(s.started_at!).getTime(), score: s.score }))
+
+        let chartPoints: ChartPoint[]
+        if (sortedSessions.length >= 4) {
+          const vals = [...sortedSessions.map(s => s.score)].sort((a, b) => a - b)
+          const q1 = vals[Math.floor(vals.length * 0.25)]
+          const q3 = vals[Math.floor(vals.length * 0.75)]
+          const iqr = q3 - q1
+          const lo = q1 - 1.5 * iqr
+          const hi = q3 + 1.5 * iqr
+          chartPoints = sortedSessions.map(s => ({ ...s, isOutlier: iqr > 0 && (s.score < lo || s.score > hi) }))
+        } else {
+          chartPoints = sortedSessions.map(s => ({ ...s, isOutlier: false }))
         }
-        const sorted = [...dayMap.entries()]
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([day, best]) => ({ day, best }))
-        setChartData(sorted)
+        setChartData(chartPoints)
       } catch (err) {
         console.error('[profile] load failed:', err)
         setPageError('Something went wrong loading your profile.')
@@ -323,19 +342,14 @@ export default function ProfilePage() {
           )}
         </div>
 
-        {chartData.length > 0 && (
-          <div>
-            <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Best score per day</h2>
+        <div>
+          <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Score history</h2>
+          {chartData.length >= 2 ? (
             <ScoreChart data={chartData} />
-          </div>
-        )}
-
-        {chartData.length === 0 && (
-          <div>
-            <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Best score per day</h2>
-            <p className="text-zinc-600 text-sm">Chart appears after your first game.</p>
-          </div>
-        )}
+          ) : (
+            <p className="text-zinc-600 text-sm">Chart appears after your second ranked game.</p>
+          )}
+        </div>
 
         <div>
           <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Targeted drills</h2>
