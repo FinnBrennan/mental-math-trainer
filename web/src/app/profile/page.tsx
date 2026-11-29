@@ -399,7 +399,7 @@ export default function ProfilePage() {
                     </div>
                   </div>
                   <button
-                    onClick={() => router.push(`/play?config=${configParam}`)}
+                    onClick={() => router.push(`/drill?config=${configParam}`)}
                     className="px-3 py-1 rounded text-xs font-mono bg-zinc-100 hover:bg-white text-black transition-colors shrink-0 ml-4"
                   >
                     Drill
