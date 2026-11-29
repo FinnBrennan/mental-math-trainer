@@ -154,7 +154,8 @@ async def upsert_weaknesses(
         (user_id, n),
     )
 
-    rows = top.to_dict("records")
+    # Order #1–#4 by worst avg latency so the hardest band is always first
+    rows = top.sort_values("avg_latency_ms", ascending=False).to_dict("records")
     for pg_rank, row in enumerate(rows, 1):
         key = (row["op"], int(row["band_a_min"]), int(row["band_b_min"]))
         imp = improvement.get(key)
