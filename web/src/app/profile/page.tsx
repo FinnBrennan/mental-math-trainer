@@ -17,7 +17,7 @@ type Profile = {
 type TopSession = {
   id: string
   score: number
-  started_at: string
+  started_at: string | null
 }
 
 type DayScore = {
@@ -76,6 +76,21 @@ function buildDrillConfig(w: Weakness): SessionConfig {
 function ScoreChart({ data }: { data: DayScore[] }) {
   const W = 400
   const H = 120
+
+  if (data.length === 1) {
+    return (
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxWidth: W }}>
+        <circle cx={W / 2} cy={H / 2} r="4" fill="#ffffff" />
+        <text x={W / 2} y={H - 4} fill="#52525b" fontSize="10" textAnchor="middle" fontFamily="monospace">
+          {data[0].day.slice(5)}
+        </text>
+        <text x={W / 2} y={H / 2 - 12} fill="#a1a1aa" fontSize="11" textAnchor="middle" fontFamily="monospace">
+          {data[0].best}
+        </text>
+      </svg>
+    )
+  }
+
   const padL = 44
   const padR = 16
   const padT = 16
@@ -86,7 +101,7 @@ function ScoreChart({ data }: { data: DayScore[] }) {
   const maxScore = Math.max(...data.map(d => d.best), 10)
 
   const xs = data.map((_, i) =>
-    padL + (data.length === 1 ? plotW / 2 : (i / (data.length - 1)) * plotW)
+    padL + (i / (data.length - 1)) * plotW
   )
   const ys = data.map(d => padT + plotH - (d.best / maxScore) * plotH)
 
@@ -129,59 +144,85 @@ export default function ProfilePage() {
   const [weaknesses, setWeaknesses] = useState<Weakness[]>([])
   const [loading, setLoading] = useState(true)
   const [toggling, setToggling] = useState(false)
+  const [pageError, setPageError] = useState<string | null>(null)
+  const [toggleError, setToggleError] = useState<string | null>(null)
 
   useEffect(() => {
     const supabase = createClient()
 
     async function load() {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session || session.user.is_anonymous) { router.replace('/auth'); return }
+      try {
+        const { data: { session } } = await supabase.auth.getSession()
+        if (!session || session.user.is_anonymous) { router.replace('/auth'); return }
 
-      const userId = session.user.id
+        const userId = session.user.id
 
-      const [{ data: profileData }, { data: sessionsData }, { count }, { data: weaknessData }] = await Promise.all([
-        supabase
-          .from('profiles')
-          .select('id, username, avatar_url, is_public')
-          .eq('id', userId)
-          .single(),
-        supabase
-          .from('sessions')
-          .select('id, score, started_at')
-          .eq('user_id', userId)
-          .eq('mode', 'ranked')
-          .order('score', { ascending: false })
-          .limit(200),
-        supabase
-          .from('sessions')
-          .select('*', { count: 'exact', head: true })
-          .eq('user_id', userId)
-          .eq('mode', 'ranked'),
-        supabase
-          .from('user_weaknesses')
-          .select('rank, op, band_a_min, band_a_max, band_b_min, band_b_max, avg_latency_ms, sample_count')
-          .eq('user_id', userId)
-          .order('rank', { ascending: true }),
-      ])
+        const [
+          { data: profileData, error: profileError },
+          { data: sessionsData },
+          { count },
+          { data: weaknessData },
+          { data: topScoresData },
+        ] = await Promise.all([
+          supabase
+            .from('profiles')
+            .select('id, username, avatar_url, is_public')
+            .eq('id', userId)
+            .single(),
+          supabase
+            .from('sessions')
+            .select('id, score, started_at')
+            .eq('user_id', userId)
+            .eq('mode', 'ranked')
+            .order('started_at', { ascending: false })
+            .limit(200),
+          supabase
+            .from('sessions')
+            .select('*', { count: 'exact', head: true })
+            .eq('user_id', userId)
+            .eq('mode', 'ranked'),
+          supabase
+            .from('user_weaknesses')
+            .select('rank, op, band_a_min, band_a_max, band_b_min, band_b_max, avg_latency_ms, sample_count')
+            .eq('user_id', userId)
+            .order('rank', { ascending: true }),
+          supabase
+            .from('sessions')
+            .select('id, score, started_at')
+            .eq('user_id', userId)
+            .eq('mode', 'ranked')
+            .order('score', { ascending: false })
+            .limit(5),
+        ])
 
-      if (!profileData?.username) { router.replace('/register'); return }
+        if (profileError) {
+          setPageError('Failed to load profile. Please refresh.')
+          return
+        }
 
-      setProfile(profileData)
-      setTotalGames(count ?? 0)
-      setTopScores((sessionsData ?? []).slice(0, 5))
-      setWeaknesses((weaknessData ?? []) as Weakness[])
+        if (!profileData?.username) { router.replace('/register'); return }
 
-      const dayMap = new Map<string, number>()
-      for (const s of sessionsData ?? []) {
-        const day = s.started_at.slice(0, 10)
-        dayMap.set(day, Math.max(dayMap.get(day) ?? 0, s.score))
+        setProfile(profileData)
+        setTotalGames(count ?? 0)
+        setTopScores(topScoresData ?? [])
+        setWeaknesses((weaknessData ?? []) as Weakness[])
+
+        const dayMap = new Map<string, number>()
+        for (const s of sessionsData ?? []) {
+          const day = (s.started_at ?? '').slice(0, 10)
+          if (!day) continue
+          dayMap.set(day, Math.max(dayMap.get(day) ?? 0, s.score))
+        }
+        const sorted = [...dayMap.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([day, best]) => ({ day, best }))
+        setChartData(sorted)
+      } catch (err) {
+        console.error('[profile] load failed:', err)
+        setPageError('Something went wrong loading your profile.')
+      } finally {
+        setLoading(false)
       }
-      const sorted = [...dayMap.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([day, best]) => ({ day, best }))
-      setChartData(sorted)
-
-      setLoading(false)
     }
 
     load()
@@ -189,6 +230,7 @@ export default function ProfilePage() {
 
   async function togglePublic() {
     if (!profile || toggling) return
+    setToggleError(null)
     setToggling(true)
     const supabase = createClient()
     const next = !profile.is_public
@@ -197,15 +239,19 @@ export default function ProfilePage() {
       .update({ is_public: next })
       .eq('id', profile.id)
     if (!error) setProfile({ ...profile, is_public: next })
+    else setToggleError('Failed to save. Please try again.')
     setToggling(false)
   }
 
-  if (loading) {
+  if (loading || (pageError && !profile)) {
     return (
       <div className="min-h-screen bg-black text-white font-mono">
         <Nav />
         <div className="flex items-center justify-center h-64">
-          <p className="text-zinc-500 text-sm">Loading…</p>
+          {pageError
+            ? <p className="text-red-400 text-sm">{pageError}</p>
+            : <p className="text-zinc-500 text-sm">Loading…</p>
+          }
         </div>
       </div>
     )
@@ -270,7 +316,7 @@ export default function ProfilePage() {
                 <div key={s.id} className="flex items-center text-sm">
                   <span className="text-zinc-600 w-6">#{i + 1}</span>
                   <span className="flex-1 text-white font-bold">{s.score}</span>
-                  <span className="text-zinc-500 text-xs">{s.started_at.slice(0, 10)}</span>
+                  <span className="text-zinc-500 text-xs">{s.started_at?.slice(0, 10) ?? '—'}</span>
                 </div>
               ))}
             </div>
@@ -281,6 +327,13 @@ export default function ProfilePage() {
           <div>
             <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Best score per day</h2>
             <ScoreChart data={chartData} />
+          </div>
+        )}
+
+        {chartData.length === 0 && (
+          <div>
+            <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Best score per day</h2>
+            <p className="text-zinc-600 text-sm">Chart appears after your first game.</p>
           </div>
         )}
 
@@ -305,7 +358,7 @@ export default function ProfilePage() {
 
               const rangeStr = `${w.band_a_min}–${w.band_a_max} ${OP_SYMBOLS[w.op]} ${w.band_b_min}–${w.band_b_max}`
               const latencyStr = `${(w.avg_latency_ms / 1000).toFixed(1)}s avg`
-              const configParam = encodeConfigToQuery(buildDrillConfig(w))
+              const configParam = encodeURIComponent(encodeConfigToQuery(buildDrillConfig(w)))
 
               return (
                 <div
@@ -331,24 +384,29 @@ export default function ProfilePage() {
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t border-zinc-800">
-          <div>
-            <p className="text-sm text-white">Show on leaderboard</p>
-            <p className="text-xs text-zinc-500 mt-0.5">Makes your profile public</p>
-          </div>
-          <button
-            onClick={togglePublic}
-            disabled={toggling}
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-40 ${
-              profile.is_public ? 'bg-zinc-200' : 'bg-zinc-700'
-            }`}
-          >
-            <span
-              className={`inline-block h-4 w-4 rounded-full bg-black transition-transform ${
-                profile.is_public ? 'translate-x-6' : 'translate-x-1'
+        <div className="pt-2 border-t border-zinc-800">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm text-white">Show on leaderboard</p>
+              <p className="text-xs text-zinc-500 mt-0.5">Makes your profile public</p>
+            </div>
+            <button
+              onClick={togglePublic}
+              disabled={toggling}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors disabled:opacity-40 ${
+                profile.is_public ? 'bg-zinc-200' : 'bg-zinc-700'
               }`}
-            />
-          </button>
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-black transition-transform ${
+                  profile.is_public ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+          {toggleError && (
+            <p className="text-red-400 text-xs mt-1">{toggleError}</p>
+          )}
         </div>
 
       </main>

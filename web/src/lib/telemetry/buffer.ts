@@ -44,7 +44,8 @@ export class TelemetryBuffer {
   }
 
   async submitSession(config: SessionConfig, seed: number): Promise<string> {
-    const isRanked = config.mode === 'standard' && config.duration_sec === 120
+    const allOpsEnabled = Object.values(config.enabled_ops).every(Boolean)
+    const isRanked = config.mode === 'standard' && config.duration_sec === 120 && allOpsEnabled
     const payload = {
       mode: isRanked ? 'ranked' : 'practice',
       ruleset: isRanked ? 'default_v1' : null,

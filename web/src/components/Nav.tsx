@@ -8,32 +8,39 @@ import { createClient } from '../lib/supabase/client'
 export default function Nav() {
   const router = useRouter()
   const pathname = usePathname()
-  const [username, setUsername] = useState<string | null | undefined>(undefined)
+  const [username, setUsername] = useState<string | null>(null)
+  const [isLoggedIn, setIsLoggedIn] = useState(false)
 
   useEffect(() => {
     const supabase = createClient()
 
     async function loadUser() {
       const { data: { session } } = await supabase.auth.getSession()
-      if (!session || session.user.is_anonymous) { setUsername(null); return }
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('username')
-        .eq('id', session.user.id)
-        .single()
-      setUsername(profile?.username ?? null)
+      const loggedIn = !!session && !session.user.is_anonymous
+      setIsLoggedIn(loggedIn)
+      if (loggedIn) {
+        const { data: profile } = await supabase.from('profiles').select('username').eq('id', session!.user.id).single()
+        setUsername(profile?.username ?? null)
+      } else {
+        setUsername(null)
+      }
     }
 
     loadUser()
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (!session || session.user.is_anonymous) { setUsername(null); return }
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('username')
-        .eq('id', session.user.id)
-        .single()
-      setUsername(profile?.username ?? null)
+      const loggedIn = !!session && !session.user.is_anonymous
+      setIsLoggedIn(loggedIn)
+      if (loggedIn) {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('username')
+          .eq('id', session!.user.id)
+          .single()
+        setUsername(profile?.username ?? null)
+      } else {
+        setUsername(null)
+      }
     })
 
     return () => subscription.unsubscribe()
@@ -41,7 +48,17 @@ export default function Nav() {
 
   async function handleSignOut() {
     const supabase = createClient()
-    await supabase.auth.signOut()
+    const prevLoggedIn = isLoggedIn
+    const prevUsername = username
+    setIsLoggedIn(false)
+    setUsername(null)
+    const { error } = await supabase.auth.signOut()
+    if (error) {
+      setIsLoggedIn(prevLoggedIn)
+      setUsername(prevUsername)
+      console.error('Sign out error:', error)
+      return
+    }
     router.push('/')
   }
 
@@ -55,13 +72,13 @@ export default function Nav() {
         </Link>
       )}
       <div className="flex items-center gap-4">
-        {username ? (
+        {isLoggedIn ? (
           <>
             <Link
               href="/profile"
               className="font-mono text-sm text-zinc-300 hover:text-white transition-colors"
             >
-              Profile
+              {username ?? 'Profile'}
             </Link>
             <button
               onClick={handleSignOut}
@@ -70,14 +87,14 @@ export default function Nav() {
               Sign out
             </button>
           </>
-        ) : username === null ? (
+        ) : (
           <Link
             href="/auth"
             className="px-4 py-2 rounded font-mono text-sm bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700 transition-colors"
           >
             Login / Register
           </Link>
-        ) : null}
+        )}
       </div>
     </header>
   )

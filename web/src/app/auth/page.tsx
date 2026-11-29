@@ -2,23 +2,41 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { createClient } from '../../lib/supabase/client'
 
 type State = 'idle' | 'loading' | 'sent' | 'error'
 
 export default function AuthPage() {
+  const router = useRouter()
   const [email, setEmail] = useState('')
   const [state, setState] = useState<State>('idle')
   const [errorMsg, setErrorMsg] = useState('')
 
   useEffect(() => {
+    let mounted = true
     const supabase = createClient()
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user?.is_anonymous) {
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (!mounted || !session) return
+      if (!session.user.is_anonymous) {
+        const { data: profile, error: profileErr } = await supabase.from('profiles').select('username').eq('id', session.user.id).single()
+        if (!mounted) return
+        if (profileErr && profileErr.code !== 'PGRST116') {
+          // Query failed — user is authenticated, safer to send to /play
+          router.replace('/play')
+          return
+        }
+        router.replace(profile?.username ? '/play' : '/register')
+        return
+      }
+      try {
         localStorage.setItem('pre_auth_anon_id', session.user.id)
+      } catch {
+        // Storage unavailable — anon merge will be skipped
       }
     })
-  }, [])
+    return () => { mounted = false }
+  }, [router])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -34,6 +52,7 @@ export default function AuthPage() {
       setState('error')
     } else {
       setState('sent')
+      setEmail(email.trim())
     }
   }
 

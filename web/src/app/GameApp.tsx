@@ -14,7 +14,7 @@ import {
   sampleOp,
   generateProblem,
   normalizeKey,
-  parseConfigFromQuery,
+  tryParseConfigFromQuery,
 } from '../lib/game/engine'
 import { createClient, ensureAnonymousSession } from '../lib/supabase/client'
 import { TelemetryBuffer } from '../lib/telemetry/buffer'
@@ -40,25 +40,6 @@ const OP_NAMES: Record<OpKey, string> = {
   div: 'Division',
 }
 
-type RangeRow = { label: string; minKey: string; maxKey: string }
-const OP_RANGE_ROWS: Record<OpKey, [RangeRow, RangeRow]> = {
-  add: [
-    { label: 'First',       minKey: 'min_a', maxKey: 'max_a' },
-    { label: 'Second',      minKey: 'min_b', maxKey: 'max_b' },
-  ],
-  sub: [
-    { label: 'Subtrahend',  minKey: 'min_x', maxKey: 'max_x' },
-    { label: 'Answer',      minKey: 'min_y', maxKey: 'max_y' },
-  ],
-  mul: [
-    { label: 'First',       minKey: 'min_a', maxKey: 'max_a' },
-    { label: 'Second',      minKey: 'min_b', maxKey: 'max_b' },
-  ],
-  div: [
-    { label: 'Divisor',     minKey: 'min_m', maxKey: 'max_m' },
-    { label: 'Quotient',    minKey: 'min_n', maxKey: 'max_n' },
-  ],
-}
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60).toString().padStart(2, '0')
@@ -67,10 +48,14 @@ function formatTime(seconds: number): string {
 }
 
 export function GameApp({ configParam }: Props) {
-  const initialConfig = parseConfigFromQuery(configParam)
+  const parsedConfig = tryParseConfigFromQuery(configParam)
+  const initialConfig = parsedConfig ?? DEFAULT_CONFIG
+  // configParam was present but failed to parse → warn the user
+  const hadConfigFallback = configParam !== null && parsedConfig === null
 
   const [phase, setPhase] = useState<'idle' | 'playing' | 'submitting' | 'results'>('idle')
   const [config, setConfig] = useState<SessionConfig>(initialConfig)
+  const [configFallback, setConfigFallback] = useState(hadConfigFallback)
   const [score, setScore] = useState(0)
   const [timeRemaining, setTimeRemaining] = useState(initialConfig.duration_sec)
   const [currentProblem, setCurrentProblem] = useState<Problem | null>(null)
@@ -124,6 +109,21 @@ export function GameApp({ configParam }: Props) {
       })
   }, [])
 
+  // Keep playerId in sync with live auth changes (sign-out via Nav, token refresh, etc.)
+  useEffect(() => {
+    const supabase = createClient()
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        setPlayerId('offline')
+        setError('Signed out — playing in offline mode. Scores will not be saved.')
+      } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session && !session.user.is_anonymous) {
+        setPlayerId(session.user.id)
+        setError(null)
+      }
+    })
+    return () => subscription.unsubscribe()
+  }, [])
+
   const endGame = useCallback(() => {
     if (hasEndedRef.current) return
     if (phaseRef.current !== 'playing') return
@@ -155,13 +155,27 @@ export function GameApp({ configParam }: Props) {
       bufferRef.current?.recordProblem(timeoutAttempt)
     }
 
-    const finalize = bufferRef.current
+    const submitPromise = bufferRef.current
       ?.submitSession(configAtStartRef.current, seedRef.current)
-      .catch(err => console.error('[telemetry] submit failed:', err))
+      ?? Promise.resolve()
 
-    ;(finalize ?? Promise.resolve()).finally(() => {
-      setPhase('results')
+    let submitTimeoutId: ReturnType<typeof setTimeout> | undefined
+    const timeoutPromise = new Promise<void>((_, reject) => {
+      submitTimeoutId = setTimeout(() => reject(new Error('submit_timeout')), 10000)
     })
+
+    Promise.race([submitPromise, timeoutPromise])
+      .catch((err: unknown) => {
+        const isTimeout = err instanceof Error && err.message === 'submit_timeout'
+        console.error('[telemetry] submit failed:', err)
+        setError(isTimeout
+          ? 'Score could not be saved (timeout) — check your connection.'
+          : 'Score could not be saved — check your connection.')
+      })
+      .finally(() => {
+        clearTimeout(submitTimeoutId)
+        setPhase('results')
+      })
   }, [])
 
   // Timer
@@ -182,7 +196,8 @@ export function GameApp({ configParam }: Props) {
   const startGame = useCallback(async () => {
     if (!playerId) return
 
-    setError(null)
+    // Don't clear persistent warnings like offline mode
+    if (playerId !== 'offline') setError(null)
     hasEndedRef.current = false
     seqRef.current = 0
     scoreRef.current = 0
@@ -357,7 +372,6 @@ export function GameApp({ configParam }: Props) {
     setConfig(prev => ({
       ...prev,
       mode: mode === 'default' ? 'standard' : 'targeted_drill',
-      enabled_ops: mode === 'default' ? DEFAULT_CONFIG.enabled_ops : prev.enabled_ops,
       ranges: mode === 'default' ? DEFAULT_CONFIG.ranges : prev.ranges,
     }))
   }, [])
@@ -368,6 +382,17 @@ export function GameApp({ configParam }: Props) {
     setConfig(prev => {
       const existing = prev.ranges[op] ?? DEFAULT_CONFIG.ranges[op]!
       const updated = { ...existing, [field]: val }
+
+      // Validate min ≤ max before applying
+      if (op === 'add') {
+        const r = updated as typeof DEFAULT_CONFIG.ranges.add & Record<string, number>
+        if (r.min_a > r.max_a || r.min_b > r.max_b) return prev
+      }
+      if (op === 'mul') {
+        const r = updated as typeof DEFAULT_CONFIG.ranges.mul & Record<string, number>
+        if (r.min_a > r.max_a || r.min_b > r.max_b) return prev
+      }
+
       const newRanges = { ...prev.ranges, [op]: updated }
 
       // sub mirrors add; div mirrors mul
@@ -386,6 +411,7 @@ export function GameApp({ configParam }: Props) {
 
 
   const resetToIdle = useCallback(() => {
+    setConfigFallback(false)
     setPhase('idle')
     setCurrentProblem(null)
     setCurrentInput('')
@@ -411,6 +437,9 @@ export function GameApp({ configParam }: Props) {
         <div className="w-full max-w-sm space-y-8">
 
           {error && <p className="text-sm text-yellow-400 font-mono">{error}</p>}
+          {configFallback && (
+            <p className="text-sm text-yellow-400 font-mono">Drill config could not be loaded — running standard game.</p>
+          )}
 
           {/* Duration */}
           <div className="space-y-2">
@@ -578,32 +607,43 @@ export function GameApp({ configParam }: Props) {
 
   // ─── RESULTS ────────────────────────────────────────────────────────────
 
-  return (
-    <div className="min-h-screen bg-black flex flex-col">
-      <Nav />
-      <div className="flex-1 flex items-center justify-center">
-        <div className="text-center space-y-8">
-          <div className="space-y-2">
-            <p className="font-mono text-zinc-500 text-sm uppercase tracking-widest">Score</p>
-            <p className="font-mono font-bold text-zinc-100 text-8xl tabular-nums">{score}</p>
-          </div>
+  if (phase === 'results') {
+    return (
+      <div className="min-h-screen bg-black flex flex-col">
+        <Nav />
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center space-y-8">
+            <div className="space-y-2">
+              <p className="font-mono text-zinc-500 text-sm uppercase tracking-widest">Score</p>
+              <p className="font-mono font-bold text-zinc-100 text-8xl tabular-nums">{score}</p>
+              {error && <p className="font-mono text-yellow-400 text-xs text-center">{error}</p>}
+              {configFallback && (
+                <p className="font-mono text-yellow-400 text-xs text-center">
+                  Drill config could not be loaded — this was a standard game.
+                </p>
+              )}
+            </div>
 
-          <div className="flex flex-col gap-3 items-center">
-            <button
-              onClick={startGame}
-              className="px-10 py-3 rounded font-mono font-bold text-lg bg-zinc-100 hover:bg-white text-black transition-colors"
-            >
-              Play again
-            </button>
-            <button
-              onClick={resetToIdle}
-              className="px-10 py-2 rounded font-mono text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-100 transition-colors"
-            >
-              Change settings
-            </button>
+            <div className="flex flex-col gap-3 items-center">
+              <button
+                onClick={startGame}
+                disabled={!playerId}
+                className="px-10 py-3 rounded font-mono font-bold text-lg bg-zinc-100 hover:bg-white text-black transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Play again
+              </button>
+              <button
+                onClick={resetToIdle}
+                className="px-10 py-2 rounded font-mono text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-100 transition-colors"
+              >
+                Change settings
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-  )
+    )
+  }
+
+  return null
 }

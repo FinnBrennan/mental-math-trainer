@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { createClient } from '../../lib/supabase/client'
 
 type State = 'idle' | 'loading' | 'error'
@@ -35,11 +36,37 @@ export default function RegisterPage() {
     })
   }, [])
 
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview)
+    }
+  }, [preview])
+
   function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0] ?? null
+    if (f) {
+      if (!f.type.startsWith('image/')) {
+        setSubmitError('Please select an image file.')
+        setFile(null)
+        setPreview(null)
+        if (fileInputRef.current) fileInputRef.current.value = ''
+        return
+      }
+      if (f.size > 5 * 1024 * 1024) {
+        setSubmitError('Image must be under 5 MB.')
+        setFile(null)
+        setPreview(null)
+        if (fileInputRef.current) fileInputRef.current.value = ''
+        return
+      }
+    }
+    setSubmitError('')
     setFile(f)
-    if (f) setPreview(URL.createObjectURL(f))
-    else setPreview(null)
+    if (f) {
+      setPreview(URL.createObjectURL(f))
+    } else {
+      setPreview(null)
+    }
   }
 
   function validateUsername(val: string): string {
@@ -57,45 +84,56 @@ export default function RegisterPage() {
 
     setState('loading')
 
-    const supabase = createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) { setState('error'); setSubmitError('Not authenticated.'); return }
-
-    let avatarUrl: string | undefined
-    if (file) {
-      const ext = file.name.split('.').pop() ?? 'jpg'
-      const path = `${user.id}/avatar.${ext}`
-      const { error: uploadErr } = await supabase.storage
-        .from('avatars')
-        .upload(path, file, { upsert: true })
-      if (!uploadErr) {
-        avatarUrl = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl
-      }
-    }
-
     try {
-      const anonId = localStorage.getItem('pre_auth_anon_id')
-      if (anonId) {
-        const { error: migrateErr } = await supabase.rpc('migrate_anon_user', { p_anon_user_id: anonId })
-        void migrateErr
-        localStorage.removeItem('pre_auth_anon_id')
+      const supabase = createClient()
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) { setState('idle'); setSubmitError('Not authenticated.'); return }
+
+      let avatarUrl: string | undefined
+      if (file) {
+        const parts = file.name.split('.')
+        const ext = parts.length > 1 ? parts.pop()! : 'jpg'
+        const path = `${user.id}/avatar.${ext}`
+        const { error: uploadErr } = await supabase.storage
+          .from('avatars')
+          .upload(path, file, { upsert: true })
+        if (!uploadErr) {
+          avatarUrl = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl
+        } else {
+          setState('idle')
+          setSubmitError('Photo upload failed — please try again or submit without a photo.')
+          setFile(null)
+          setPreview(null)
+          if (fileInputRef.current) fileInputRef.current.value = ''
+          return
+        }
       }
-    } catch {}
 
-    const { error: updateErr } = await supabase
-      .from('profiles')
-      .update({ username, ...(avatarUrl ? { avatar_url: avatarUrl } : {}) })
-      .eq('id', user.id)
+      try {
+        const anonId = localStorage.getItem('pre_auth_anon_id')
+        if (anonId) {
+          const { error: migrateErr } = await supabase.rpc('migrate_anon_user', { p_anon_user_id: anonId })
+          if (!migrateErr) localStorage.removeItem('pre_auth_anon_id')
+        }
+      } catch {}
 
-    if (updateErr) {
-      setState('error')
-      setSubmitError(
-        updateErr.code === '23505' ? 'Username already taken.' : updateErr.message
-      )
-      return
+      const { error: updateErr } = await supabase
+        .from('profiles')
+        .upsert({ id: user.id, username, ...(avatarUrl ? { avatar_url: avatarUrl } : {}) })
+
+      if (updateErr) {
+        setState('idle')
+        setSubmitError(
+          updateErr.code === '23505' ? 'Username already taken.' : updateErr.message
+        )
+        return
+      }
+
+      router.push('/play')
+    } catch {
+      setState('idle')
+      setSubmitError('Something went wrong. Please try again.')
     }
-
-    router.push('/play')
   }
 
   return (
@@ -128,10 +166,8 @@ export default function RegisterPage() {
             type="text"
             placeholder="username"
             value={username}
-            onChange={e => {
-              setUsername(e.target.value)
-              setUsernameError(validateUsername(e.target.value))
-            }}
+            onChange={e => { setUsername(e.target.value); setUsernameError('') }}
+            onBlur={e => setUsernameError(validateUsername(e.target.value))}
             className="w-full px-3 py-2 bg-zinc-900 border border-zinc-700 rounded font-mono text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-zinc-400"
           />
           {usernameError && <p className="text-red-400 text-xs font-mono">{usernameError}</p>}
@@ -146,6 +182,10 @@ export default function RegisterPage() {
         >
           {state === 'loading' ? 'Setting up…' : 'Continue'}
         </button>
+
+        <Link href="/" className="text-zinc-600 hover:text-zinc-400 text-sm font-mono block text-center">
+          ← Back to home
+        </Link>
       </form>
     </div>
   )

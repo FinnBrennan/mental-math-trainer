@@ -38,7 +38,7 @@ export function generateProblem(rng: () => number, op: OpKey, config: SessionCon
 
   switch (op) {
     case 'add': {
-      const r = config.ranges.add ?? defaultRanges.add!;
+      const r = config.ranges?.add ?? defaultRanges.add!;
       const a = randInt(rng, r.min_a, r.max_a);
       const b = randInt(rng, r.min_b, r.max_b);
       return {
@@ -50,7 +50,7 @@ export function generateProblem(rng: () => number, op: OpKey, config: SessionCon
       };
     }
     case 'sub': {
-      const r = config.ranges.sub ?? defaultRanges.sub!;
+      const r = config.ranges?.sub ?? defaultRanges.sub!;
       const x = randInt(rng, r.min_x, r.max_x);
       const y = randInt(rng, r.min_y, r.max_y);
       // display: "(x+y) - x", answer: y
@@ -63,7 +63,7 @@ export function generateProblem(rng: () => number, op: OpKey, config: SessionCon
       };
     }
     case 'mul': {
-      const r = config.ranges.mul ?? defaultRanges.mul!;
+      const r = config.ranges?.mul ?? defaultRanges.mul!;
       const a = randInt(rng, r.min_a, r.max_a);
       const b = randInt(rng, r.min_b, r.max_b);
       return {
@@ -75,7 +75,7 @@ export function generateProblem(rng: () => number, op: OpKey, config: SessionCon
       };
     }
     case 'div': {
-      const r = config.ranges.div ?? defaultRanges.div!;
+      const r = config.ranges?.div ?? defaultRanges.div!;
       const m = randInt(rng, r.min_m, r.max_m);
       const n = randInt(rng, r.min_n, r.max_n);
       // display: "(m*n) ÷ m", answer: n
@@ -105,6 +105,18 @@ export function parseConfigFromQuery(param: string | null): SessionConfig {
     return decoded;
   } catch {
     return DEFAULT_CONFIG;
+  }
+}
+
+/** Returns null if param is null/empty OR if parsing/validation fails. */
+export function tryParseConfigFromQuery(param: string | null): SessionConfig | null {
+  if (!param) return null;
+  try {
+    const decoded = JSON.parse(atob(param)) as SessionConfig;
+    validateConfig(decoded);
+    return decoded;
+  } catch {
+    return null;
   }
 }
 
