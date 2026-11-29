@@ -2,7 +2,7 @@
 
 A competitive mental arithmetic speed trainer with an adaptive practice engine. Play ranked games, identify your slowest number bands, drill them, and track whether you actually got faster.
 
-**Live → [mental-math-trainer.vercel.app](https://mental-math-trainer.vercel.app)**
+**Live → [finns-zetamac.vercel.app](https://finns-zetamac.vercel.app)**
 
 ---
 
