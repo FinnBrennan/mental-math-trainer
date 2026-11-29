@@ -1,97 +1,37 @@
-# mental-math-trainer
+# Mental Math Trainer
 
-A Zetamac-style mental-arithmetic speed trainer for quant interview prep. It logs every problem at keystroke level, models where each player loses time by problem type, and generates targeted drills to fix it.
+https://finns-zetamac.vercel.app
 
-> **Status:** early development. See the roadmap below for what's built and what's planned.
+A Zetamac-style mental arithmetic trainer. You play timed rounds of addition, subtraction, multiplication and division — same number ranges as Zetamac so scores are comparable. The interesting part is what happens after you play.
 
-## Why
+## The idea
 
-Arithmetic speed tests are a standard part of trading and quant interviews. Most trainers only track your final score. This project focuses on **diagnosis and prescription**:
+Most arithmetic trainers tell you your score. This one tries to tell you *why* your score is what it is. After each game, a pipeline analyses your full problem history to find which number bands are actually costing you time, recommends drills to fix the worst ones, and then tracks whether you got faster.
 
-- **Where** you lose time (e.g. ×7 and ×8, subtraction with borrows)
-- **How much** each weakness costs you, in expected seconds lost per round
-- **What to drill**, with practice weighted toward your highest-cost weaknesses
-- **Whether it worked**, by measuring latency before and after drilling
+## How it works
 
-## Architecture
+When you finish a game, the session gets saved to Postgres. A Python service running on Fly.io picks up a NOTIFY event and processes your history through DuckDB:
 
-```
-Browser game (Next.js) ──raw events──▶ Postgres (Supabase)
-                                            │
-                          Python pipeline (scheduled + on-demand)
-                          ingest → staging → features → models
-                                (DuckDB for transforms)
-                                            │
-                                     Postgres marts
-                                            │
-                              Dashboard reads model outputs
-```
+- **MAD outlier filtering** — drops responses where `|latency − median| > 3×MAD` per band. One tab-switch shouldn't permanently inflate a band's average.
+- **EWMA weighting** — recent problems count more. 30-day half-life exponential decay so a practice session from six months ago doesn't dilute today's data.
+- **Bayesian weakness scoring** — z-score across bands with shrinkage `n/(n+5)`. Bands with only two observations can't rank above well-evidenced ones just because those two happened to be slow.
+- **Thompson Sampling** — a Beta distribution arm per (op, band). Alpha increments when you're still struggling in a band, beta when you've improved. Sample θ ~ Beta(α,β) and pick the top four. This balances drilling known weaknesses against surfacing bands you haven't touched in a while.
+- **Improvement tracking** — snapshots band averages each run. The next run computes `(prev − current) / prev × 100` so the drill card can show something like `2.3s → 1.8s ↓22%` after you practice.
 
-| Layer | Tech | Role |
-|---|---|---|
-| Game & dashboard | Next.js, TypeScript | Accurate client-side timing, charts, auth UI |
-| Storage | Postgres (Supabase) | System of record, auth, row-level security |
-| Pipeline | Python, DuckDB | Feature engineering, modelling, recommendations |
-| CI | GitHub Actions | Lint, type-check, tests, build on every PR |
+The reason for DuckDB rather than doing all of this in Postgres: Postgres is the system of record. DuckDB is a columnar analytics engine that runs in-process — it's the right tool for the feature computation step and keeps that logic cleanly separated from the production database.
 
-## Game rules
+## Stack
 
-Default (ranked) settings match Zetamac so scores are comparable:
+- **Frontend** — Next.js 15, TypeScript, Tailwind, Supabase Auth
+- **Database** — Supabase Postgres with row-level security
+- **Pipeline** — Python 3.12, DuckDB, pandas, NumPy, psycopg3
+- **Infra** — Vercel for the web app, Fly.io for the pipeline with a persistent encrypted volume for DuckDB
+- **CI** — GitHub Actions, lints and tests on every PR, auto-deploys the pipeline to Fly.io on merge to main
 
-- **Addition:** (2–100) + (2–100)
-- **Subtraction:** addition problems in reverse
-- **Multiplication:** (2–12) × (2–100)
-- **Division:** multiplication problems in reverse
-- **Duration:** 120 seconds
-
-Only rounds played with default settings count towards ranked stats. Practice rounds are logged separately so drill effectiveness can be measured.
-
-## Planned analysis
-
-- **Category latency with shrinkage:** empirical Bayes estimates per problem category, so small samples don't produce false weaknesses
-- **Expected seconds lost per round:** frequency in a ranked round × excess latency
-- **Latency feature model:** what actually slows you down (carries, factor, digit count, fatigue, time of day), validated on held-out later sessions
-- **Learning curves:** power-law fit per category with projected scores
-- **Adaptive drill selection:** practice sampled in proportion to expected score gain
-
-## Roadmap
-
-- [x] Repo scaffold, local Supabase stack, CI
-- [ ] Database schema and row-level security policies
-- [ ] Game with keystroke-level event logging
-- [ ] Auth (guest play + accounts)
-- [ ] Activity heatmap and daily-best charts
-- [ ] Pipeline: staging and feature layers
-- [ ] Category models and four-operation dashboard
-- [ ] Practice mode with recommended drills
-- [ ] Learning curves and latency model write-up
-
-## Local development
-
-**Requirements:** Docker Desktop, Node 20+, pnpm, uv, Supabase CLI
+## Tests
 
 ```bash
-supabase start                 # local Postgres, auth, Studio
-cd web && pnpm install && pnpm dev       # http://localhost:3000
-cd pipeline && uv sync && uv run pytest
+cd pipeline
+uv run pytest        # 127 tests
+uv run ruff check .
 ```
-
-Copy `web/.env.example` to `web/.env.local` and `pipeline/.env.example` to `pipeline/.env`, then fill both from `supabase status -o env`.
-
-## Repo layout
-
-```
-web/          Next.js game + dashboard
-pipeline/     Python package: ingest, features, models, recommend
-supabase/     Migrations and local config (schema as code)
-notebooks/    Exploratory analysis
-docs/         Design notes
-```
-
-## Disclaimer
-
-Not affiliated with Zetamac. "Zetamac" is referenced only to describe the game format and default settings.
-
-## License
-
-AGPL-3.0
