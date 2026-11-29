@@ -56,7 +56,6 @@ export default function Page() {
       <main className="flex-1 flex flex-col items-center px-6 py-8 gap-12">
 
         <div className="flex flex-col items-center gap-3">
-          <p className="text-zinc-500 text-sm font-mono">How fast can you go?</p>
           <button
             onClick={() => router.push('/play')}
             className="px-8 py-4 rounded font-mono font-bold text-xl bg-zinc-100 hover:bg-white text-black transition-colors"
