@@ -119,7 +119,8 @@ export default function RegisterPage() {
 
       const { error: updateErr } = await supabase
         .from('profiles')
-        .upsert({ id: user.id, username, ...(avatarUrl ? { avatar_url: avatarUrl } : {}) })
+        .update({ username, ...(avatarUrl ? { avatar_url: avatarUrl } : {}) })
+        .eq('id', user.id)
 
       if (updateErr) {
         setState('idle')

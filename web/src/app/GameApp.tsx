@@ -576,6 +576,16 @@ export function GameApp({ configParam }: Props) {
           >
             {formatTime(timeRemaining)}
           </span>
+          {!isSubmitting ? (
+            <button
+              onClick={resetToIdle}
+              className="font-mono text-xs text-zinc-700 hover:text-zinc-400 transition-colors"
+            >
+              Reset
+            </button>
+          ) : (
+            <span className="w-10" />
+          )}
         </div>
 
         {/* Game area */}
