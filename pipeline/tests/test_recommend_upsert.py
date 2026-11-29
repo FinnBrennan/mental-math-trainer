@@ -127,13 +127,15 @@ def test_upsert_pg_params_match_schema(duck):
     assert len(insert_calls) == 1
 
     params = insert_calls[0][0][1]
-    # (user_id, rank, op, band_a_min, band_a_max, band_b_min, band_b_max, avg_latency_ms, sample_count)
-    assert len(params) == 9
+    # (user_id, rank, op, band_a_min, band_a_max, band_b_min, band_b_max,
+    #  avg_latency_ms, sample_count, improvement_pct)
+    assert len(params) == 10
     assert params[0] == USER          # user_id
     assert params[1] == 1             # rank (1-indexed)
     assert isinstance(params[2], str) # op
     assert isinstance(params[7], float)  # avg_latency_ms
     assert isinstance(params[8], int)    # sample_count
+    assert params[9] is None             # improvement_pct — None on first observation
 
 
 # ---------------------------------------------------------------------------
@@ -156,3 +158,76 @@ def test_upsert_without_session_id_no_ts_update(duck):
 
     count = duck.execute("SELECT count(*) FROM ts_arms WHERE user_id = ?", [USER]).fetchone()[0]
     assert count == 0
+
+
+# ---------------------------------------------------------------------------
+# Improvement tracking
+# ---------------------------------------------------------------------------
+
+def test_improvement_none_on_first_upsert(duck):
+    """First observation has no baseline → improvement_pct must be None."""
+    _write_n_bands(duck, 1)
+    pg = _mock_pg()
+    _run(upsert_weaknesses(duck, pg, USER))
+
+    insert_calls = [c for c in pg.execute.call_args_list if "INSERT" in c[0][0].upper()]
+    imp = insert_calls[0][0][1][9]
+    assert imp is None
+
+
+def test_improvement_positive_after_getting_faster(duck):
+    """Second upsert after the user gets faster should produce positive improvement_pct."""
+    # First run: slow (2000ms avg)
+    problems_slow = [
+        _problem(i, i, op="add", a=5, b=5, answer=10, latency_ms=2000)
+        for i in range(3)
+    ]
+    write_problems(duck, problems_slow, 120)
+    _run(upsert_weaknesses(duck, _mock_pg(), USER))
+
+    # Simulate improvement: replace problems with faster ones
+    duck.execute("DELETE FROM problems WHERE session_id = ?", [SID])
+    problems_fast = [
+        _problem(10 + i, i, op="add", a=5, b=5, answer=10, latency_ms=1000)
+        for i in range(3)
+    ]
+    write_problems(duck, problems_fast, 120)
+
+    pg2 = _mock_pg()
+    _run(upsert_weaknesses(duck, pg2, USER))
+
+    insert_calls = [c for c in pg2.execute.call_args_list if "INSERT" in c[0][0].upper()]
+    imp = insert_calls[0][0][1][9]
+    assert imp is not None
+    assert imp > 0  # got faster → positive improvement
+
+
+def test_improvement_negative_after_regression(duck):
+    """If latency increases vs baseline, improvement_pct should be negative."""
+    problems_fast = [_problem(i, i, op="add", a=5, b=5, answer=10, latency_ms=1000) for i in range(3)]
+    write_problems(duck, problems_fast, 120)
+    _run(upsert_weaknesses(duck, _mock_pg(), USER))
+
+    duck.execute("DELETE FROM problems WHERE session_id = ?", [SID])
+    problems_slow = [_problem(10 + i, i, op="add", a=5, b=5, answer=10, latency_ms=2000) for i in range(3)]
+    write_problems(duck, problems_slow, 120)
+
+    pg2 = _mock_pg()
+    _run(upsert_weaknesses(duck, pg2, USER))
+
+    insert_calls = [c for c in pg2.execute.call_args_list if "INSERT" in c[0][0].upper()]
+    imp = insert_calls[0][0][1][9]
+    assert imp is not None
+    assert imp < 0  # got slower → negative improvement
+
+
+def test_band_history_snapshot_grows_each_run(duck):
+    """Each upsert call snapshots current band avgs into band_history."""
+    _write_n_bands(duck, 1)
+    _run(upsert_weaknesses(duck, _mock_pg(), USER))
+    _run(upsert_weaknesses(duck, _mock_pg(), USER))
+
+    count = duck.execute(
+        "SELECT count(*) FROM band_history WHERE user_id = ?", [USER]
+    ).fetchone()[0]
+    assert count == 2

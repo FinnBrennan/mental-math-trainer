@@ -80,6 +80,19 @@ def ensure_schema(duck: duckdb.DuckDBPyConnection) -> None:
     # sequences for surrogate keys
     duck.execute("CREATE SEQUENCE IF NOT EXISTS keystroke_id_seq START 1")
 
+    # Latency band history — one row per (user, op, band, session) for improvement tracking
+    duck.execute("""
+        CREATE TABLE IF NOT EXISTS band_history (
+            user_id        VARCHAR     NOT NULL,
+            op             VARCHAR     NOT NULL,
+            band_a_min     INTEGER     NOT NULL,
+            band_b_min     INTEGER     NOT NULL,
+            avg_latency_ms REAL        NOT NULL,
+            sample_count   INTEGER     NOT NULL,
+            computed_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+        )
+    """)
+
     # Thompson Sampling arm states — one row per (user, op, band)
     duck.execute("""
         CREATE TABLE IF NOT EXISTS ts_arms (
