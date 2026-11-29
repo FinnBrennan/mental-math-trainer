@@ -17,8 +17,8 @@ _UPSERT_SQL = """
     INSERT INTO user_weaknesses
         (user_id, rank, op, band_a_min, band_a_max,
          band_b_min, band_b_max, avg_latency_ms, sample_count,
-         improvement_pct, computed_at)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+         improvement_pct, baseline_avg_ms, computed_at)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
     ON CONFLICT (user_id, rank) DO UPDATE SET
         op              = EXCLUDED.op,
         band_a_min      = EXCLUDED.band_a_min,
@@ -28,6 +28,7 @@ _UPSERT_SQL = """
         avg_latency_ms  = EXCLUDED.avg_latency_ms,
         sample_count    = EXCLUDED.sample_count,
         improvement_pct = EXCLUDED.improvement_pct,
+        baseline_avg_ms = EXCLUDED.baseline_avg_ms,
         computed_at     = EXCLUDED.computed_at
 """
 
@@ -54,22 +55,23 @@ def _compute_improvement(
     duck: duckdb.DuckDBPyConnection,
     user_id: str,
     bands: pd.DataFrame,
-) -> dict[tuple, float | None]:
-    """Return improvement_pct per band vs each band's earliest recorded baseline.
+) -> dict[tuple, tuple[float | None, float | None]]:
+    """Return (improvement_pct, baseline_avg_ms) per band vs the previous snapshot.
 
-    improvement_pct = (baseline_avg - current_avg) / baseline_avg * 100
-    Positive = got faster.  None = no prior baseline (first observation).
+    Uses the most recent prior snapshot so the UI can show "2.3s → 1.8s ↓22%".
+    improvement_pct > 0 = got faster.  Both values None on first observation.
     """
     if bands.empty:
         return {}
 
-    baselines = duck.execute(
+    # Most recent snapshot before this run (snapshot happens after this call)
+    prev = duck.execute(
         """
         SELECT op, band_a_min, band_b_min, avg_latency_ms
         FROM (
             SELECT op, band_a_min, band_b_min, avg_latency_ms,
                    row_number() OVER (PARTITION BY op, band_a_min, band_b_min
-                                      ORDER BY computed_at ASC) AS rn
+                                      ORDER BY computed_at DESC) AS rn
             FROM band_history
             WHERE user_id = ?
         ) t
@@ -78,33 +80,24 @@ def _compute_improvement(
         [user_id],
     ).df()
 
-    result: dict[tuple, float | None] = {}
+    result: dict[tuple, tuple[float | None, float | None]] = {}
     for _, row in bands.iterrows():
         key = (row["op"], int(row["band_a_min"]), int(row["band_b_min"]))
-        match = baselines[
-            (baselines["op"] == key[0]) &
-            (baselines["band_a_min"] == key[1]) &
-            (baselines["band_b_min"] == key[2])
+        match = prev[
+            (prev["op"] == key[0]) &
+            (prev["band_a_min"] == key[1]) &
+            (prev["band_b_min"] == key[2])
         ]
         if match.empty:
-            result[key] = None
+            result[key] = (None, None)
             continue
         baseline = float(match.iloc[0]["avg_latency_ms"])
         current  = float(row["avg_latency_ms"])
         if baseline <= 0:
-            result[key] = None
+            result[key] = (None, None)
         else:
             pct = (baseline - current) / baseline * 100.0
-            # Only record improvement if this isn't the baseline snapshot itself
-            # (i.e., there's at least one prior row in history)
-            count = duck.execute(
-                """
-                SELECT count(*) FROM band_history
-                WHERE user_id = ? AND op = ? AND band_a_min = ? AND band_b_min = ?
-                """,
-                [user_id, key[0], key[1], key[2]],
-            ).fetchone()[0]
-            result[key] = round(pct, 1) if count > 0 else None
+            result[key] = (round(pct, 1), round(baseline, 1))
 
     return result
 
@@ -154,10 +147,11 @@ async def upsert_weaknesses(
         (user_id, n),
     )
 
-    rows = top.to_dict("records")
+    # Order #1–#4 by worst avg latency so the hardest band is always first
+    rows = top.sort_values("avg_latency_ms", ascending=False).to_dict("records")
     for pg_rank, row in enumerate(rows, 1):
         key = (row["op"], int(row["band_a_min"]), int(row["band_b_min"]))
-        imp = improvement.get(key)
+        imp_pct, baseline_avg = improvement.get(key, (None, None))
 
         await pg_conn.execute(
             _UPSERT_SQL,
@@ -171,7 +165,8 @@ async def upsert_weaknesses(
                 int(row["band_b_max"]),
                 float(row["avg_latency_ms"]),
                 int(row["sample_count"]),
-                imp,
+                imp_pct,
+                baseline_avg,
             ),
         )
 

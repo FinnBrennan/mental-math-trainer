@@ -127,14 +127,15 @@ def test_upsert_pg_params_match_schema(duck):
 
     params = insert_calls[0][0][1]
     # (user_id, rank, op, band_a_min, band_a_max, band_b_min, band_b_max,
-    #  avg_latency_ms, sample_count, improvement_pct)
-    assert len(params) == 10
+    #  avg_latency_ms, sample_count, improvement_pct, baseline_avg_ms)
+    assert len(params) == 11
     assert params[0] == USER          # user_id
     assert params[1] == 1             # rank (1-indexed)
     assert isinstance(params[2], str) # op
     assert isinstance(params[7], float)  # avg_latency_ms
     assert isinstance(params[8], int)    # sample_count
     assert params[9] is None             # improvement_pct — None on first observation
+    assert params[10] is None            # baseline_avg_ms — None on first observation
 
 
 # ---------------------------------------------------------------------------
@@ -170,8 +171,9 @@ def test_improvement_none_on_first_upsert(duck):
     _run(upsert_weaknesses(duck, pg, USER))
 
     insert_calls = [c for c in pg.execute.call_args_list if "INSERT" in c[0][0].upper()]
-    imp = insert_calls[0][0][1][9]
-    assert imp is None
+    params = insert_calls[0][0][1]
+    assert params[9] is None   # improvement_pct
+    assert params[10] is None  # baseline_avg_ms
 
 
 def test_improvement_positive_after_getting_faster(duck):
@@ -196,9 +198,9 @@ def test_improvement_positive_after_getting_faster(duck):
     _run(upsert_weaknesses(duck, pg2, USER))
 
     insert_calls = [c for c in pg2.execute.call_args_list if "INSERT" in c[0][0].upper()]
-    imp = insert_calls[0][0][1][9]
-    assert imp is not None
-    assert imp > 0  # got faster → positive improvement
+    params = insert_calls[0][0][1]
+    assert params[9] is not None and params[9] > 0   # improvement_pct > 0 = faster
+    assert params[10] is not None                     # baseline_avg_ms populated
 
 
 def test_improvement_negative_after_regression(duck):
@@ -215,9 +217,9 @@ def test_improvement_negative_after_regression(duck):
     _run(upsert_weaknesses(duck, pg2, USER))
 
     insert_calls = [c for c in pg2.execute.call_args_list if "INSERT" in c[0][0].upper()]
-    imp = insert_calls[0][0][1][9]
-    assert imp is not None
-    assert imp < 0  # got slower → negative improvement
+    params = insert_calls[0][0][1]
+    assert params[9] is not None and params[9] < 0   # improvement_pct < 0 = slower
+    assert params[10] is not None                     # baseline_avg_ms populated
 
 
 def test_band_history_snapshot_grows_each_run(duck):

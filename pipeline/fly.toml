@@ -1,0 +1,15 @@
+app = "mental-math-pipeline"
+primary_region = "syd"
+
+[build]
+
+[env]
+  DUCKDB_PATH = "/data/mental_math.duckdb"
+
+[mounts]
+  source = "pipeline_data"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
