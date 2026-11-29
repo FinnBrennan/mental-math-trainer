@@ -35,6 +35,7 @@ type Weakness = {
   avg_latency_ms: number
   sample_count: number
   improvement_pct: number | null
+  baseline_avg_ms: number | null
 }
 
 const OP_LABELS: Record<OpKey, string> = {
@@ -184,7 +185,7 @@ export default function ProfilePage() {
             .eq('mode', 'ranked'),
           supabase
             .from('user_weaknesses')
-            .select('rank, op, band_a_min, band_a_max, band_b_min, band_b_max, avg_latency_ms, sample_count, improvement_pct')
+            .select('rank, op, band_a_min, band_a_max, band_b_min, band_b_max, avg_latency_ms, sample_count, improvement_pct, baseline_avg_ms')
             .eq('user_id', userId)
             .order('rank', { ascending: true }),
           supabase
@@ -358,16 +359,13 @@ export default function ProfilePage() {
               }
 
               const rangeStr = `${w.band_a_min}–${w.band_a_max} ${OP_SYMBOLS[w.op]} ${w.band_b_min}–${w.band_b_max}`
-              const latencyStr = `${(w.avg_latency_ms / 1000).toFixed(1)}s avg`
               const configParam = encodeURIComponent(encodeConfigToQuery(buildDrillConfig(w)))
               const imp = w.improvement_pct
-              const impLabel = imp != null
-                ? imp > 0
-                  ? `↓ ${Math.round(imp)}%`
-                  : imp < -1
-                  ? `↑ ${Math.round(Math.abs(imp))}%`
-                  : null
-                : null
+              const baseline = w.baseline_avg_ms
+              const currentStr = `${(w.avg_latency_ms / 1000).toFixed(1)}s`
+              const hasComparison = baseline != null && imp != null
+              const faster = imp != null && imp > 1
+              const slower = imp != null && imp < -1
 
               return (
                 <div
@@ -379,11 +377,23 @@ export default function ProfilePage() {
                     <div className="min-w-0">
                       <p className="text-sm text-white">{OP_LABELS[w.op]}</p>
                       <p className="text-xs text-zinc-500 mt-0.5">
-                        {rangeStr} · {latencyStr}
-                        {impLabel && (
-                          <span className={`ml-2 ${imp! > 0 ? 'text-emerald-400' : 'text-zinc-600'}`}>
-                            {impLabel}
-                          </span>
+                        {rangeStr}
+                        {hasComparison ? (
+                          <>
+                            {' · '}
+                            <span className="text-zinc-400">{(baseline! / 1000).toFixed(1)}s</span>
+                            <span className="text-zinc-600"> → </span>
+                            <span className={faster ? 'text-emerald-400' : slower ? 'text-amber-500' : 'text-zinc-400'}>
+                              {currentStr}
+                            </span>
+                            {(faster || slower) && (
+                              <span className={`ml-1 ${faster ? 'text-emerald-400' : 'text-amber-500'}`}>
+                                {faster ? `↓${Math.round(imp!)}%` : `↑${Math.round(Math.abs(imp!))}%`}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span> · {currentStr} avg</span>
                         )}
                       </p>
                     </div>
