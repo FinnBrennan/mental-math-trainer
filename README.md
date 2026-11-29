@@ -2,31 +2,45 @@
 
 https://finns-zetamac.vercel.app
 
-A Zetamac-style mental arithmetic trainer. You play timed rounds of addition, subtraction, multiplication and division — same number ranges as Zetamac so scores are comparable. The interesting part is what happens after you play.
+I started doing Zetamac as a warmup before leetcode and interview prep. Realised I was genuinely bad at it, specifically bad at certain number ranges, but I had no idea which ones or why. Rather than just grinding it blind, I decided to build something that would actually diagnose the problem and tell me what to practice. The project ended up being a good vehicle for getting hands-on with data pipeline design, event-driven architecture, and stats I'd only read about.
 
-## The idea
+The client and game engine were mostly AI-generated with me directing. The pipeline architecture, data model, and algorithm design were mine. That was the whole point.
 
-Most arithmetic trainers tell you your score. This one tries to tell you *why* your score is what it is. After each game, a pipeline analyses your full problem history to find which number bands are actually costing you time, recommends drills to fix the worst ones, and then tracks whether you got faster.
+## What it does
 
-## How it works
+You play timed arithmetic rounds with the same number ranges as Zetamac, so scores are directly comparable. After each game, a pipeline analyses your full problem history and surfaces which specific number bands are costing you the most time. Those become targeted drills. The next time you play, it shows whether you got faster.
 
-When you finish a game, the session gets saved to Postgres. A Python service running on Fly.io picks up a NOTIFY event and processes your history through DuckDB:
+Supports multiple profiles. Sign in with GitHub or Google and your data is isolated from everyone else's via row-level security.
 
-- **MAD outlier filtering** — drops responses where `|latency − median| > 3×MAD` per band. One tab-switch shouldn't permanently inflate a band's average.
-- **EWMA weighting** — recent problems count more. 30-day half-life exponential decay so a practice session from six months ago doesn't dilute today's data.
-- **Bayesian weakness scoring** — z-score across bands with shrinkage `n/(n+5)`. Bands with only two observations can't rank above well-evidenced ones just because those two happened to be slow.
-- **Thompson Sampling** — a Beta distribution arm per (op, band). Alpha increments when you're still struggling in a band, beta when you've improved. Sample θ ~ Beta(α,β) and pick the top four. This balances drilling known weaknesses against surfacing bands you haven't touched in a while.
-- **Improvement tracking** — snapshots band averages each run. The next run computes `(prev − current) / prev × 100` so the drill card can show something like `2.3s → 1.8s ↓22%` after you practice.
+**Note:** I just finished building this. I'm planning to use it seriously over the next month and come back to this README with real before/after numbers. Right now there's nothing to report.
 
-The reason for DuckDB rather than doing all of this in Postgres: Postgres is the system of record. DuckDB is a columnar analytics engine that runs in-process — it's the right tool for the feature computation step and keeps that logic cleanly separated from the production database.
+## How the pipeline works
+
+When a game finishes, the session gets written to Postgres and fires a NOTIFY event. A Python service on Fly.io is listening on that channel and picks it up immediately. It then loads your full problem history into DuckDB and runs it through the following:
+
+**Outlier filtering** using median absolute deviation. Any response where `|latency - median| > 3 * MAD` for that band gets dropped. One tab-switch shouldn't permanently inflate your average for 7x8.
+
+**Recency weighting** with exponential decay. 30-day half-life, so a session from six months ago contributes much less than what you did today.
+
+**Weakness scoring** using z-scores with Bayesian shrinkage `n/(n+5)`. Without this, a band with two slow observations would rank above one with fifty. The shrinkage pulls sparse estimates toward the mean until there's enough data to trust them.
+
+**Drill selection** via Thompson Sampling. Each (operation, number band) pair gets a Beta(alpha, beta) arm. Alpha goes up when you're still struggling in a band, beta when you've improved. Sampling from these distributions and picking the top four naturally balances targeting known weaknesses against revisiting bands you haven't touched in a while.
+
+**Improvement tracking** by snapshotting band averages after each run. The drill card computes `(previous - current) / previous * 100` and shows something like `2.3s to 1.8s, down 22%` after you practice a band.
+
+The pipeline processes your entire problem history each run, not just the latest session. First time it sees a user it backfills everything from Postgres. After that it ingests incrementally. DuckDB handles the computation in well under a second; end-to-end from finishing a game to seeing updated drills on your profile is a few seconds, mostly network.
+
+The reason for DuckDB rather than doing all of this in Postgres: Postgres is the system of record, not the analytics engine. DuckDB runs in-process and is genuinely fast at the kind of windowed aggregations and feature computation this pipeline needs. It also keeps the analytics logic completely separate from production data, which matters if you ever want to change how the scoring works without touching the main database.
 
 ## Stack
 
-- **Frontend** — Next.js 15, TypeScript, Tailwind, Supabase Auth
-- **Database** — Supabase Postgres with row-level security
-- **Pipeline** — Python 3.12, DuckDB, pandas, NumPy, psycopg3
-- **Infra** — Vercel for the web app, Fly.io for the pipeline with a persistent encrypted volume for DuckDB
-- **CI** — GitHub Actions, lints and tests on every PR, auto-deploys the pipeline to Fly.io on merge to main
+| Layer | Tech |
+|---|---|
+| Frontend | Next.js 15, TypeScript, Tailwind, Supabase Auth |
+| Database | Supabase Postgres with row-level security |
+| Pipeline | Python 3.12, DuckDB, pandas, NumPy, psycopg3 |
+| Infra | Vercel (web), Fly.io (pipeline) with persistent encrypted volume |
+| CI | GitHub Actions, lint and tests on every PR, auto-deploys pipeline on merge to main |
 
 ## Tests
 
