@@ -278,7 +278,7 @@ export default function ProfilePage() {
 
   if (!profile) return null
 
-  const weaknessByRank = new Map(weaknesses.map(w => [w.rank, w]))
+
 
   return (
     <div className="min-h-screen bg-black text-white font-mono">
@@ -354,47 +354,50 @@ export default function ProfilePage() {
         <div>
           <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Targeted drills</h2>
           <div className="space-y-2">
-            {[1, 2, 3, 4].map(rank => {
-              const w = weaknessByRank.get(rank)
-              if (!w) {
+            {(() => {
+              const sorted = [...weaknesses].sort((a, b) => b.avg_latency_ms - a.avg_latency_ms)
+              const slots = Array.from({ length: 4 }, (_, i) => ({ priority: i + 1, w: sorted[i] ?? null }))
+              return slots.map(({ priority, w }) => {
+                if (!w) {
+                  return (
+                    <div
+                      key={priority}
+                      className="flex items-center justify-between bg-zinc-900 border border-zinc-900 rounded px-4 py-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="text-zinc-700 text-xs w-4">#{priority}</span>
+                        <span className="text-zinc-700 text-sm">Unlock with more games</span>
+                      </div>
+                    </div>
+                  )
+                }
+
+                const rangeStr = `${w.band_a_min}–${w.band_a_max} ${OP_SYMBOLS[w.op]} ${w.band_b_min}–${w.band_b_max}`
+                const configParam = encodeConfigToQuery(buildDrillConfig(w))
+                const latencyStr = `${(w.avg_latency_ms / 1000).toFixed(1)}s avg`
+
                 return (
                   <div
-                    key={rank}
-                    className="flex items-center justify-between bg-zinc-900 border border-zinc-900 rounded px-4 py-3"
+                    key={priority}
+                    className="flex items-center justify-between bg-zinc-900 border border-zinc-800 rounded px-4 py-3"
                   >
-                    <div className="flex items-center gap-3">
-                      <span className="text-zinc-700 text-xs w-4">#{rank}</span>
-                      <span className="text-zinc-700 text-sm">Unlock with more games</span>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-zinc-600 text-xs w-4 shrink-0">#{priority}</span>
+                      <div className="min-w-0">
+                        <p className="text-sm text-white">{OP_LABELS[w.op]}</p>
+                        <p className="text-xs text-zinc-500 mt-0.5">{rangeStr} · {latencyStr}</p>
+                      </div>
                     </div>
+                    <button
+                      onClick={() => router.push(`/drill?config=${configParam}`)}
+                      className="px-3 py-1 rounded text-xs font-mono bg-zinc-100 hover:bg-white text-black transition-colors shrink-0 ml-4"
+                    >
+                      Drill
+                    </button>
                   </div>
                 )
-              }
-
-              const rangeStr = `${w.band_a_min}–${w.band_a_max} ${OP_SYMBOLS[w.op]} ${w.band_b_min}–${w.band_b_max}`
-              const configParam = encodeConfigToQuery(buildDrillConfig(w))
-              const latencyStr = `${(w.avg_latency_ms / 1000).toFixed(1)}s avg`
-
-              return (
-                <div
-                  key={rank}
-                  className="flex items-center justify-between bg-zinc-900 border border-zinc-800 rounded px-4 py-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="text-zinc-600 text-xs w-4 shrink-0">#{rank}</span>
-                    <div className="min-w-0">
-                      <p className="text-sm text-white">{OP_LABELS[w.op]}</p>
-                      <p className="text-xs text-zinc-500 mt-0.5">{rangeStr} · {latencyStr}</p>
-                    </div>
-                  </div>
-                  <button
-                    onClick={() => router.push(`/drill?config=${configParam}`)}
-                    className="px-3 py-1 rounded text-xs font-mono bg-zinc-100 hover:bg-white text-black transition-colors shrink-0 ml-4"
-                  >
-                    Drill
-                  </button>
-                </div>
-              )
-            })}
+              })
+            })()}
           </div>
         </div>
 
