@@ -10,6 +10,10 @@ primary_region = "syd"
   source = "pipeline_data"
   destination = "/data"
 
+[machines]
+  auto_stop = false
+  auto_start = true
+
 [[vm]]
   size = "shared-cpu-1x"
   memory = "512mb"
