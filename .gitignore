@@ -235,3 +235,4 @@ node_modules/
 supabase/.temp/
 supabase/.branches/
 data/*.duckdb
+data/export/
