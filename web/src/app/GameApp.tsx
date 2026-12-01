@@ -167,16 +167,27 @@ export function GameApp({ configParam }: Props) {
       ?? Promise.resolve()
 
     let submitTimeoutId: ReturnType<typeof setTimeout> | undefined
+    let timedOut = false
     const timeoutPromise = new Promise<void>((_, reject) => {
-      submitTimeoutId = setTimeout(() => reject(new Error('submit_timeout')), 10000)
+      submitTimeoutId = setTimeout(() => {
+        timedOut = true
+        reject(new Error('submit_timeout'))
+      }, 20000)
     })
+
+    // Run submit in background regardless of timeout so the score still saves
+    submitPromise
+      .then(() => {
+        if (timedOut) setError(null)
+      })
+      .catch(() => {})
 
     Promise.race([submitPromise, timeoutPromise])
       .catch((err: unknown) => {
         const isTimeout = err instanceof Error && err.message === 'submit_timeout'
         console.error('[telemetry] submit failed:', err)
         setError(isTimeout
-          ? 'Score could not be saved (timeout) — check your connection.'
+          ? 'Slow connection — score is still saving in background.'
           : 'Score could not be saved — check your connection.')
       })
       .finally(() => {
