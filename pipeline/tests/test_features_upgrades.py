@@ -8,8 +8,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import numpy as np
-
 from mental_math.features import compute_latency_bands
 from mental_math.features.latency_bands import (
     HALF_LIFE_DAYS,

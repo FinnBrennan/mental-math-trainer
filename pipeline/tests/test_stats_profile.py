@@ -7,9 +7,17 @@ from unittest.mock import AsyncMock
 import duckdb
 import pytest
 
-from mental_math.ingest.store import ensure_schema, write_problems, write_session
-from mental_math.ingest.store import update_session_is_clean
-from mental_math.stats.profile import ProfileStats, build_profile_stats, upsert_profile_stats
+from mental_math.ingest.store import (
+    ensure_schema,
+    update_session_is_clean,
+    write_problems,
+    write_session,
+)
+from mental_math.stats.profile import (
+    ProfileStats,
+    build_profile_stats,
+    upsert_profile_stats,
+)
 
 USER = "eeeeeeee-3333-0000-0000-000000000001"
 SID  = "ffffffff-3333-0000-0000-000000000001"

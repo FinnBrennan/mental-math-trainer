@@ -206,7 +206,6 @@ def write_problems(
         if isinstance(ks_raw, str):
             ks_raw = json.loads(ks_raw)
 
-        keydowns = [k for k in ks_raw if k.get("event_type") in ("keydown", None, "") and k.get("event_type") != "blur"]
         # count only keydown events (or events with no type, for older data)
         n_ks = sum(1 for k in ks_raw if k.get("event_type") == "keydown" or k.get("event_type") is None)
         n_bs = sum(1 for k in ks_raw if k.get("is_backspace"))

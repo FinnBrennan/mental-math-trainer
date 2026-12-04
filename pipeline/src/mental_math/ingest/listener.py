@@ -87,7 +87,7 @@ async def _backfill_user(
             raise
         try:
             update_session_is_clean(duck, str(s["id"]), s["duration_s"])
-        except Exception:
+        except duckdb.Error:
             logger.warning("is_clean update failed for session %s", s["id"])
 
     mark_backfilled(duck, user_id)
@@ -151,7 +151,7 @@ async def _ingest_session(
 
     try:
         update_session_is_clean(duck, session_id, session["duration_s"])
-    except Exception:
+    except duckdb.Error:
         logger.warning("is_clean update failed for session %s", session_id)
 
     logger.info(

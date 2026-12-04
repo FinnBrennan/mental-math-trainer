@@ -17,8 +17,6 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from ..features.latency_bands import _BAND_CONFIG
-
 # A problem must improve by at least this fraction to count as "improved" (legacy)
 _IMPROVE_THRESHOLD = 0.9
 
@@ -126,4 +124,3 @@ def update_arms(
     The latency-posterior selector doesn't use ts_arms. This function is a
     no-op so callers that still invoke it don't break.
     """
-    pass
