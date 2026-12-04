@@ -8,7 +8,6 @@ This explores uncertain bands and exploits confident weak ones without maintaini
 separate α/β state per band.
 
 The ts_arms table is kept for backward-compat but no longer written or read.
-TODO: drop ts_arms after 2026-12-11 (one week post-deploy).
 """
 from __future__ import annotations
 
@@ -126,7 +125,5 @@ def update_arms(
 
     The latency-posterior selector doesn't use ts_arms. This function is a
     no-op so callers that still invoke it don't break.
-
-    TODO: remove once upsert.py stops calling it.
     """
     pass
