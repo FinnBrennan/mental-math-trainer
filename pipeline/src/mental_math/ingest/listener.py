@@ -11,6 +11,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from ..recommend.upsert import upsert_weaknesses
+from ..stats.profile import upsert_profile_stats
 from .store import (
     ensure_schema,
     is_backfilled,
@@ -101,6 +102,11 @@ async def _backfill_user(
     except Exception:
         logger.exception("weakness upsert failed after backfill for user %s", user_id)
 
+    try:
+        await upsert_profile_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("profile_stats upsert failed after backfill for user %s", user_id)
+
 
 async def _ingest_session(
     conn: psycopg.AsyncConnection,
@@ -158,6 +164,11 @@ async def _ingest_session(
         logger.info("upserted %d weakness rows for user %s", n, user_id)
     except Exception:
         logger.exception("weakness upsert failed for session %s", session_id)
+
+    try:
+        await upsert_profile_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("profile_stats upsert failed for session %s", session_id)
 
 
 async def _find_missing(
