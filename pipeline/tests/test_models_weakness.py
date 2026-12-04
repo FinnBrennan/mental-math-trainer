@@ -3,7 +3,13 @@ from __future__ import annotations
 
 import pandas as pd
 
+from mental_math.features.baseline import UserBaseline
 from mental_math.models import rank_weaknesses
+
+
+def _baseline(target_ms=500.0, mean_ms=1500.0, ppg=25.0, total=100):
+    return UserBaseline(target_ms=target_ms, mean_ms=mean_ms,
+                        problems_per_game=ppg, total_problems=total)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -69,10 +75,10 @@ def test_row_count_preserved():
 def test_slowest_band_gets_rank_1():
     df = _df(
         _band("add", 2,  11, 2, 11, 1000, 10),
-        _band("add", 12, 21, 2, 11, 2000, 10),  # slowest
+        _band("add", 12, 21, 2, 11, 2000, 10),  # slowest → highest excess → rank 1
         _band("add", 22, 31, 2, 11, 1500, 10),
     )
-    result = rank_weaknesses(df)
+    result = rank_weaknesses(df, baseline=_baseline(target_ms=500))
     top = result[result["rank"] == 1].iloc[0]
     assert top["band_a_min"] == 12
     assert top["avg_latency_ms"] == 2000
@@ -84,7 +90,7 @@ def test_rank_sorted_ascending():
         _band("add", 12, 21, 2, 11, 2000, 10),
         _band("add", 22, 31, 2, 11, 1500, 10),
     )
-    result = rank_weaknesses(df)
+    result = rank_weaknesses(df, baseline=_baseline(target_ms=500))
     ranks = result["rank"].tolist()
     assert ranks == sorted(ranks)
 
@@ -95,7 +101,7 @@ def test_ranks_are_unique_when_scores_differ():
         _band("add", 12, 21, 2, 11, 1500, 10),
         _band("add", 22, 31, 2, 11, 2000, 10),
     )
-    result = rank_weaknesses(df)
+    result = rank_weaknesses(df, baseline=_baseline(target_ms=500))
     assert result["rank"].nunique() == 3
 
 
@@ -122,21 +128,50 @@ def test_z_score_computed_per_op():
     assert mul_slow["z_score"] > 0
 
 
-def test_rank_1_comes_from_per_op_outlier():
-    """The slowest band within its op gets rank 1 even if its absolute
-    latency is lower than a fast band in another op."""
+def test_uniformly_slow_op_ranks_highly_by_points_lost():
+    """A uniformly slow op ranks highly if it costs the most points, even with z_score=0.
+
+    Old behavior: uniform mul (z=0) would rank behind a spread-out add band.
+    New behavior: mul at 5000ms has high excess (above target), so it ranks high.
+    """
     df = _df(
-        # add: 1000 vs 3000 — the 3000 is a big add outlier
+        # add: 1000 vs 3000 — spread within op
         _band("add", 2,  11, 2, 11, 1000, 20),
         _band("add", 12, 21, 2, 11, 3000, 20),
-        # mul: uniform at 5000 absolute but no within-op spread
+        # mul: uniform at 5000ms — no z-score spread, but very slow
         _band("mul", 2, 3, 2, 11, 5000, 20),
         _band("mul", 4, 5, 2, 11, 5000, 20),
     )
-    result = rank_weaknesses(df)
+    # target_ms=500 → mul bands have excess=4500, add(3000)=2500, add(1000)=500
+    result = rank_weaknesses(df, baseline=_baseline(target_ms=500, mean_ms=3500))
+    top2_ops = set(result.head(2)["op"])
+    # mul bands (highest excess) should dominate top 2
+    assert "mul" in top2_ops
+
+
+def test_frequent_moderate_beats_rare_very_slow():
+    """A frequent moderately-slow band outranks a rare very-slow band when
+    share × excess is larger."""
+    df = _df(
+        _band("add", 2,  11, 2, 11, 2000, 50),   # frequent, moderately slow
+        _band("add", 12, 21, 2, 11, 8000,  3),   # rare, very slow
+    )
+    # With target_ms=500, mean_ms=3000, ppg=25:
+    #   frequent: share=50/53≈0.943, excess=1500, points_lost≈0.943*25*1500/3000=11.8
+    #   rare:     share=3/53≈0.057,  excess=7500, points_lost≈0.057*25*7500/3000=3.6
+    result = rank_weaknesses(df, baseline=_baseline(target_ms=500, mean_ms=3000))
     rank1 = result[result["rank"] == 1].iloc[0]
-    assert rank1["op"] == "add"
-    assert rank1["avg_latency_ms"] == 3000
+    assert rank1["avg_latency_ms"] == 2000  # frequent band wins
+
+
+def test_zero_excess_gives_zero_points_lost():
+    """A band at or below target_ms has excess=0 and points_lost=0."""
+    df = _df(
+        _band("add", 2, 11, 2, 11, 800, 20),
+    )
+    result = rank_weaknesses(df, baseline=_baseline(target_ms=1000))
+    assert result.iloc[0]["excess_ms"] == 0.0
+    assert result.iloc[0]["points_lost"] == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -165,21 +200,19 @@ def test_confidence_bounded_zero_to_one():
 
 
 def test_low_sample_band_does_not_outrank_confident_band():
-    """A somewhat-slow band with 1 sample should not beat a band with the
-    same z-score but many samples, because confidence shrinks the 1-sample score."""
-    # latencies 1000 / 1800 / 2000, samples 20 / 1 / 20
-    # z-scores (ddof=0): mu=1600, sigma≈432
-    #   band_a: z≈-1.39  → score=-1.39*0.8  = -1.11
-    #   band_b: z≈ 0.46  → score= 0.46*0.17 =  0.078   (1 sample)
-    #   band_c: z≈ 0.93  → score= 0.93*0.8  =  0.74    (confident) ← rank 1
+    """A somewhat-slow band with 1 sample should not beat a band with more
+    samples at the same latency, because confidence shrinks the 1-sample priority."""
+    # Both slow at 2000ms, but different sample counts
     df = _df(
         _band("add", 2,  11, 2, 11, 1000, 20),
-        _band("add", 12, 21, 2, 11, 1800,  1),  # slightly slow, 1 sample
-        _band("add", 22, 31, 2, 11, 2000, 20),  # moderately slow, confident
+        _band("add", 12, 21, 2, 11, 2000,  1),  # slow, 1 sample → low confidence
+        _band("add", 22, 31, 2, 11, 2000, 20),  # slow, confident
     )
-    result = rank_weaknesses(df)
+    # target_ms=500 → both 2000ms bands have same excess and share proportion;
+    # the confident one wins due to confidence multiplier
+    result = rank_weaknesses(df, baseline=_baseline(target_ms=500))
     rank1 = result[result["rank"] == 1].iloc[0]
-    assert rank1["band_a_min"] == 22
+    assert rank1["band_a_min"] == 22  # confident band wins
 
 
 # ---------------------------------------------------------------------------
@@ -214,8 +247,7 @@ def test_single_band_z_zero_rank_one():
 # ---------------------------------------------------------------------------
 
 def test_all_four_ops_ranked():
-    # Use different sample counts per op to break ties so every band gets a
-    # unique weakness_score and ranks 1-8 are all distinct.
+    # Different latencies → different excess → distinct priorities → ranks 1-8 all distinct
     df = _df(
         _band("add", 2,  11, 2, 11, 1000,  5),
         _band("add", 12, 21, 2, 11, 2000, 10),
@@ -226,7 +258,7 @@ def test_all_four_ops_ranked():
         _band("div", 2,  3,  2, 11, 1800, 35),
         _band("div", 4,  5,  2, 11, 3600, 40),
     )
-    result = rank_weaknesses(df)
+    result = rank_weaknesses(df, baseline=_baseline(target_ms=500))
     assert len(result) == 8
     assert set(result["op"].unique()) == {"add", "sub", "mul", "div"}
     assert set(result["rank"]) == set(range(1, 9))

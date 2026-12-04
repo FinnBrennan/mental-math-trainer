@@ -1,2 +1,1 @@
-def hello() -> str:
-    return "Hello from mental-math!"
+MODEL_VERSION = "0.2.0"

@@ -1,4 +1,4 @@
-"""Orchestrate weakness computation → Thompson Sampling selection → Postgres upsert."""
+"""Orchestrate weakness computation → selection → Postgres upsert."""
 from __future__ import annotations
 
 import logging
@@ -7,9 +7,10 @@ import duckdb
 import pandas as pd
 import psycopg
 
+from ..features.baseline import compute_baseline
 from ..features.latency_bands import compute_latency_bands
 from ..models.weakness import rank_weaknesses
-from .selector import select_drills, update_arms
+from .selector import select_drills
 
 logger = logging.getLogger(__name__)
 
@@ -56,22 +57,27 @@ def _compute_improvement(
     user_id: str,
     bands: pd.DataFrame,
 ) -> dict[tuple, tuple[float | None, float | None]]:
-    """Return (improvement_pct, baseline_avg_ms) per band vs the previous snapshot.
+    """Return (improvement_pct, baseline_avg_ms) per band vs a stable baseline.
 
-    Uses the most recent prior snapshot so the UI can show "2.3s → 1.8s ↓22%".
-    improvement_pct > 0 = got faster.  Both values None on first observation.
+    Uses the most recent snapshot at least 7 days old, falling back to the
+    oldest available snapshot.  improvement_pct > 0 = got faster.
+    Both values None on first observation.
     """
     if bands.empty:
         return {}
 
-    # Most recent snapshot before this run (snapshot happens after this call)
     prev = duck.execute(
         """
         SELECT op, band_a_min, band_b_min, avg_latency_ms
         FROM (
-            SELECT op, band_a_min, band_b_min, avg_latency_ms,
-                   row_number() OVER (PARTITION BY op, band_a_min, band_b_min
-                                      ORDER BY computed_at DESC) AS rn
+            SELECT op, band_a_min, band_b_min, avg_latency_ms, computed_at,
+                   row_number() OVER (
+                       PARTITION BY op, band_a_min, band_b_min
+                       ORDER BY
+                           -- prefer snapshots ≥7 days old; among those, pick most recent
+                           CASE WHEN computed_at <= now() - interval '7 days' THEN 0 ELSE 1 END,
+                           computed_at DESC
+                   ) AS rn
             FROM band_history
             WHERE user_id = ?
         ) t
@@ -108,13 +114,13 @@ async def upsert_weaknesses(
     user_id: str,
     session_id: str | None = None,
 ) -> int:
-    """Compute weakness bands, pick top-4 via Thompson Sampling, write to Postgres.
+    """Compute weakness bands, pick top-4 via latency-posterior sampling, write to Postgres.
 
     Args:
         duck:       DuckDB connection with the ingested problems.
         pg_conn:    Async Postgres connection (service-role; writes user_weaknesses).
         user_id:    The user to compute for.
-        session_id: If provided, update TS arm states from this session's outcomes.
+        session_id: Unused (kept for API compat; arm updates removed in v0.2).
 
     Returns:
         Number of rows written to Postgres (0–4).
@@ -123,7 +129,8 @@ async def upsert_weaknesses(
     if bands.empty:
         return 0
 
-    ranked = rank_weaknesses(bands)
+    baseline = compute_baseline(duck, user_id)
+    ranked = rank_weaknesses(bands, baseline=baseline)
 
     # Compute improvement before snapshotting so the baseline query sees only
     # prior snapshots, not the one we're about to add
@@ -132,23 +139,20 @@ async def upsert_weaknesses(
     # Snapshot current band averages for future improvement tracking
     _snapshot_band_history(duck, user_id, bands)
 
-    # Update TS arm states so this session's outcomes influence the recommendation
-    if session_id is not None:
-        update_arms(duck, user_id, session_id, bands)
-
     top = select_drills(ranked, duck, user_id, n=4)
     n = len(top)
     if n == 0:
         return 0
 
-    # Remove stale ranks (previous run may have had more bands than we have now)
+    # Remove stale ranks
     await pg_conn.execute(
         "DELETE FROM user_weaknesses WHERE user_id = %s AND rank > %s",
         (user_id, n),
     )
 
-    # Order #1–#4 by worst avg latency so the hardest band is always first
-    rows = top.sort_values("avg_latency_ms", ascending=False).to_dict("records")
+    # Order by priority descending so the band that costs the most points is first
+    sort_col = "priority" if "priority" in top.columns else "avg_latency_ms"
+    rows = top.sort_values(sort_col, ascending=False).to_dict("records")
     for pg_rank, row in enumerate(rows, 1):
         key = (row["op"], int(row["band_a_min"]), int(row["band_b_min"]))
         imp_pct, baseline_avg = improvement.get(key, (None, None))

@@ -236,3 +236,5 @@ supabase/.temp/
 supabase/.branches/
 data/*.duckdb
 data/export/
+.claude/
+HANDOFF.md

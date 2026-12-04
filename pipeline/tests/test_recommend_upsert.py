@@ -139,23 +139,17 @@ def test_upsert_pg_params_match_schema(duck):
 
 
 # ---------------------------------------------------------------------------
-# Session-id path: arms get updated
+# Session-id path: v0.2 no longer writes ts_arms (latency-posterior selector)
 # ---------------------------------------------------------------------------
 
-def test_upsert_with_session_id_creates_ts_arms(duck):
+def test_upsert_with_session_id_still_works(duck):
+    """session_id param is accepted but ts_arms are no longer written in v0.2."""
     _write_n_bands(duck, 2)
     pg = _mock_pg()
-    _run(upsert_weaknesses(duck, pg, USER, session_id=SID))
+    n = _run(upsert_weaknesses(duck, pg, USER, session_id=SID))
+    assert n == 2  # still returns correct row count
 
-    count = duck.execute("SELECT count(*) FROM ts_arms WHERE user_id = ?", [USER]).fetchone()[0]
-    assert count >= 1  # at least one arm updated/created
-
-
-def test_upsert_without_session_id_no_ts_update(duck):
-    _write_n_bands(duck, 2)
-    pg = _mock_pg()
-    _run(upsert_weaknesses(duck, pg, USER))  # no session_id
-
+    # ts_arms no longer populated
     count = duck.execute("SELECT count(*) FROM ts_arms WHERE user_id = ?", [USER]).fetchone()[0]
     assert count == 0
 

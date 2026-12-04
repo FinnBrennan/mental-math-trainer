@@ -265,15 +265,89 @@ class TestIngestSessionKnownUser:
         count = duck.execute("SELECT count(*) FROM sessions").fetchone()[0]
         assert count == 2
 
-    def test_zero_problems_session_still_written(self, duck):
+    def test_zero_problems_score_nonzero_skipped(self, duck):
+        """Session with score > 0 but 0 problems is skipped (notify arrived before problems committed)."""
         mark_backfilled(duck, USER)
 
-        session = _session(SID1)
+        session = _session(SID1)  # score=10 by default
+        conn = _make_conn([session, []])
+
+        asyncio.run(_ingest_session(conn, duck, SID1, USER))
+
+        count = duck.execute("SELECT count(*) FROM sessions WHERE id = ?", [SID1]).fetchone()[0]
+        assert count == 0  # skipped — reconcile will retry
+
+    def test_zero_problems_score_zero_still_written(self, duck):
+        """Session with score=0 and 0 problems (timed out at start) is written normally."""
+        mark_backfilled(duck, USER)
+
+        session = {**_session(SID1), "score": 0}
         conn = _make_conn([session, []])
 
         asyncio.run(_ingest_session(conn, duck, SID1, USER))
 
         count = duck.execute("SELECT count(*) FROM sessions WHERE id = ?", [SID1]).fetchone()[0]
         assert count == 1
-        p_count = duck.execute("SELECT count(*) FROM problems").fetchone()[0]
-        assert p_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Reconcile
+# ---------------------------------------------------------------------------
+
+class TestReconcile:
+    def test_find_missing_returns_absent_sessions(self, duck):
+        """3 sessions in PG, 1 already in DuckDB → 2 returned as missing."""
+        from mental_math.ingest.listener import _find_missing
+        from mental_math.ingest.store import write_session
+
+        SID3 = "bbbbbbbb-0000-0000-0000-000000000003"
+
+        # SID1 already in DuckDB
+        write_session(duck, _session(SID1))
+
+        pg_sessions = [
+            {"id": SID1, "user_id": USER},
+            {"id": SID2, "user_id": USER},
+            {"id": SID3, "user_id": USER},
+        ]
+        conn = _make_conn([pg_sessions])
+
+        missing = asyncio.run(_find_missing(conn, duck))
+
+        assert len(missing) == 2
+        missing_ids = {sid for sid, _ in missing}
+        assert SID2 in missing_ids
+        assert SID3 in missing_ids
+        assert SID1 not in missing_ids
+
+    def test_find_missing_empty_when_all_present(self, duck):
+        """All PG sessions already in DuckDB → empty result."""
+        from mental_math.ingest.listener import _find_missing
+        from mental_math.ingest.store import write_session
+
+        write_session(duck, _session(SID1))
+        write_session(duck, _session(SID2))
+
+        pg_sessions = [
+            {"id": SID1, "user_id": USER},
+            {"id": SID2, "user_id": USER},
+        ]
+        conn = _make_conn([pg_sessions])
+
+        missing = asyncio.run(_find_missing(conn, duck))
+        assert missing == []
+
+    def test_zero_problems_score_nonzero_not_ingested_by_reconcile(self, duck):
+        """Reconcile calling _ingest_session with score>0 and 0 problems should skip."""
+        from mental_math.ingest.listener import _ingest_session
+        from mental_math.ingest.store import mark_backfilled
+
+        mark_backfilled(duck, USER)
+
+        session = {**_session(SID1), "score": 5}
+        conn = _make_conn([session, []])  # 0 problems returned
+
+        asyncio.run(_ingest_session(conn, duck, SID1, USER))
+
+        count = duck.execute("SELECT count(*) FROM sessions WHERE id = ?", [SID1]).fetchone()[0]
+        assert count == 0
