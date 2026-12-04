@@ -52,10 +52,9 @@ def duck():
 def test_empty_returns_empty(duck):
     df = compute_latency_bands(duck, USER)
     assert df.empty
-    assert list(df.columns) == [
-        "op", "band_a_min", "band_a_max", "band_b_min", "band_b_max",
-        "avg_latency_ms", "p90_latency_ms", "sample_count",
-    ]
+    for col in ("op", "band_a_min", "band_a_max", "band_b_min", "band_b_max",
+                "avg_latency_ms", "p90_latency_ms", "sample_count", "mis_entry_rate"):
+        assert col in df.columns
 
 
 def test_unsolved_excluded(duck):
@@ -80,7 +79,10 @@ def test_add_banding(duck):
     assert row["band_b_min"] == 2
     assert row["band_b_max"] == 11
     assert row["sample_count"] == 3
-    assert abs(row["avg_latency_ms"] - (1000 + 1100 + 1200) / 3) < 1
+    # avg_latency_ms is now a geometric mean (equal weights when timestamps null)
+    import numpy as np
+    expected_geo = np.exp(np.mean(np.log([1000, 1100, 1200])))
+    assert abs(row["avg_latency_ms"] - expected_geo) < 1
 
 
 def test_min_samples_filter(duck):
@@ -93,7 +95,7 @@ def test_min_samples_filter(duck):
 
 
 def test_mul_narrow_band(duck):
-    # mul: a=7 (band 6-7), b=50 (band 42-51)
+    # mul: a=7 (a_width=1 → band [7,7]), b=50 (b_width=10 → band [42,51])
     problems = [_problem(i, i, "mul", 7, 50, 350, 2000) for i in range(3)]
     write_problems(duck, problems, 120)
 
@@ -101,7 +103,7 @@ def test_mul_narrow_band(duck):
     mul = df[df["op"] == "mul"]
     assert len(mul) == 1
     row = mul.iloc[0]
-    assert row["band_a_min"] == 6
+    assert row["band_a_min"] == 7
     assert row["band_a_max"] == 7
     assert row["band_b_min"] == 42
     assert row["band_b_max"] == 51
@@ -126,8 +128,8 @@ def test_sub_uses_b_and_answer(duck):
 
 def test_div_uses_b_and_answer(duck):
     # div: a=56 (not banded), b=7 (divisor), answer=8
-    # band_a maps to b=7 → band 6-7
-    # band_b maps to answer=8 → band 2-11
+    # band_a maps to b=7, a_width=1 → band [7,7]
+    # band_b maps to answer=8 → band [2,11]
     problems = [_problem(i, i, "div", 56, 7, 8, 1800) for i in range(3)]
     write_problems(duck, problems, 120)
 
@@ -135,7 +137,7 @@ def test_div_uses_b_and_answer(duck):
     div = df[df["op"] == "div"]
     assert len(div) == 1
     row = div.iloc[0]
-    assert row["band_a_min"] == 6
+    assert row["band_a_min"] == 7
     assert row["band_a_max"] == 7
     assert row["band_b_min"] == 2
     assert row["band_b_max"] == 11
@@ -235,7 +237,7 @@ def test_mul_a_at_exact_max(duck):
 
 
 def test_mul_a_at_band_boundary(duck):
-    """mul a=6 (exact boundary of a 2-unit bucket starting at 6)."""
+    """mul a=6, a_width=1 → band [6,6]."""
     problems = [_problem(70 + i, 70 + i, "mul", 6, 20, 120, 1200) for i in range(3)]
     write_problems(duck, problems, 120)
 
@@ -243,14 +245,16 @@ def test_mul_a_at_band_boundary(duck):
     mul = df[df["op"] == "mul"]
     row = mul.iloc[0]
     assert row["band_a_min"] == 6
-    assert row["band_a_max"] == 7
+    assert row["band_a_max"] == 6
 
 
 # ---------------------------------------------------------------------------
 # Average latency correctness
 # ---------------------------------------------------------------------------
 
-def test_null_timestamps_produce_arithmetic_mean(duck):
+def test_null_timestamps_produce_geometric_mean(duck):
+    """With equal weights (null timestamps), avg is the geometric mean."""
+    import numpy as np
     latencies = [800, 1200, 1600, 2000]
     for i, lat in enumerate(latencies):
         write_problems(duck, [_problem(80 + i, 80 + i, "add", 5, 5, 10, lat)], 120)
@@ -258,8 +262,8 @@ def test_null_timestamps_produce_arithmetic_mean(duck):
     df = compute_latency_bands(duck, USER)
     add = df[df["op"] == "add"]
     assert len(add) == 1
-    expected = sum(latencies) / len(latencies)
-    assert abs(add.iloc[0]["avg_latency_ms"] - expected) < 1
+    expected_geo = np.exp(np.mean(np.log(latencies)))
+    assert abs(add.iloc[0]["avg_latency_ms"] - expected_geo) < 1
 
 
 # ---------------------------------------------------------------------------

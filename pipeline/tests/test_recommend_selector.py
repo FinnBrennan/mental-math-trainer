@@ -95,28 +95,21 @@ class TestSelectDrills:
         r2 = select_drills(ranked, duck, USER, n=4, rng=rng2)
         pd.testing.assert_frame_equal(r1, r2)
 
-    def test_known_weak_arm_dominates_with_high_alpha(self, duck):
-        """An arm with very high alpha (many struggling observations) should
-        almost always be selected when sampled with many trials."""
+    def test_higher_points_lost_band_dominates(self, duck):
+        """The band with much higher avg_latency_ms (more points_lost) should
+        be selected far more often across many random samples."""
         ranked = _bands_with_two_add_bands(duck)
-        # Give band [2,11]x[2,11] a very high alpha → consistently selected
-        band2 = ranked[ranked["band_a_min"] == 2].iloc[0]
-        duck.execute(
-            """
-            INSERT INTO ts_arms (user_id, op, band_a_min, band_b_min, alpha, beta, n_trials, updated_at)
-            VALUES (?, ?, ?, ?, 100.0, 1.0, 100, now())
-            """,
-            [USER, band2["op"], int(band2["band_a_min"]), int(band2["band_b_min"])],
-        )
+        # band_a_min=12 has avg=2000ms, band_a_min=2 has avg=1000ms
+        # With equal sample counts and target_ms=500, band [12,21] has more excess
 
-        # With high alpha, this band should always win n=1 selection
         rng = np.random.default_rng(0)
-        selected_band2 = 0
-        for _ in range(20):
+        selected_slow = 0
+        for _ in range(50):
             r = select_drills(ranked, duck, USER, n=1, rng=rng)
-            if r.iloc[0]["band_a_min"] == 2:
-                selected_band2 += 1
-        assert selected_band2 >= 15  # overwhelming majority
+            if r.iloc[0]["band_a_min"] == 12:
+                selected_slow += 1
+        # The slower band should win the majority due to higher points_lost
+        assert selected_slow >= 30  # at least 60% of selections
 
 
 # ---------------------------------------------------------------------------
@@ -124,65 +117,49 @@ class TestSelectDrills:
 # ---------------------------------------------------------------------------
 
 class TestUpdateArms:
+    """update_arms is a no-op in v0.2 (latency-posterior replaced Beta-Bernoulli).
+    These tests verify backward-compatibility: callers can still invoke it without errors."""
+
     def _write_problems_and_bands(self, duck, latencies: list[int]):
-        """Write problems and return band_avgs DataFrame."""
         problems = [_problem(i, i, op="add", a=5, b=5, answer=10, latency_ms=lat)
                     for i, lat in enumerate(latencies)]
         write_problems(duck, problems, 120)
         return compute_latency_bands(duck, USER)
 
-    def test_new_arm_created_on_first_observation(self, duck):
+    def test_update_arms_is_noop_no_ts_arms_written(self, duck):
+        """update_arms no longer writes to ts_arms in v0.2."""
         band_avgs = self._write_problems_and_bands(duck, [1000, 1100, 1200])
         update_arms(duck, USER, SID, band_avgs)
         count = duck.execute("SELECT count(*) FROM ts_arms WHERE user_id = ?", [USER]).fetchone()[0]
-        assert count == 1
+        assert count == 0
 
-    def test_slow_problems_increment_alpha(self, duck):
-        # avg ≈ 1100; all problems at 2000 (slow) → alpha should increase
+    def test_update_arms_does_not_raise_on_slow_problems(self, duck):
         band_avgs = self._write_problems_and_bands(duck, [1000, 1100, 1200])
-        # Clear and add slow problems in a second session
         duck.execute("DELETE FROM problems WHERE session_id = ?", [SID])
         slow_probs = [_problem(50 + i, i, latency_ms=2000) for i in range(3)]
         write_problems(duck, slow_probs, 120)
+        update_arms(duck, USER, SID, band_avgs)  # must not raise
 
-        update_arms(duck, USER, SID, band_avgs)
-        row = duck.execute("SELECT alpha, beta FROM ts_arms WHERE user_id = ?", [USER]).fetchone()
-        assert row[0] > 1.0  # alpha incremented
-        assert row[1] == 1.0  # beta unchanged (prior only)
-
-    def test_fast_problems_increment_beta(self, duck):
-        # avg ≈ 3000; fast problems at 500 (< 3000 * 0.9) → beta should increase
+    def test_update_arms_does_not_raise_on_fast_problems(self, duck):
         band_avgs = self._write_problems_and_bands(duck, [2800, 3000, 3200])
         duck.execute("DELETE FROM problems WHERE session_id = ?", [SID])
         fast_probs = [_problem(50 + i, i, latency_ms=500) for i in range(3)]
         write_problems(duck, fast_probs, 120)
+        update_arms(duck, USER, SID, band_avgs)  # must not raise
 
-        update_arms(duck, USER, SID, band_avgs)
-        row = duck.execute("SELECT alpha, beta FROM ts_arms WHERE user_id = ?", [USER]).fetchone()
-        assert row[1] > 1.0  # beta incremented
-        assert row[0] == 1.0  # alpha unchanged
-
-    def test_subsequent_observations_accumulate(self, duck):
+    def test_update_arms_idempotent_multiple_calls(self, duck):
         band_avgs = self._write_problems_and_bands(duck, [1000, 1100, 1200])
-        # First session: slow
         update_arms(duck, USER, SID, band_avgs)
-        alpha1 = duck.execute("SELECT alpha FROM ts_arms WHERE user_id = ?", [USER]).fetchone()[0]
-        # Second call with same (slow) session adds more alpha
         update_arms(duck, USER, SID, band_avgs)
-        alpha2 = duck.execute("SELECT alpha FROM ts_arms WHERE user_id = ?", [USER]).fetchone()[0]
-        assert alpha2 > alpha1
+        count = duck.execute("SELECT count(*) FROM ts_arms").fetchone()[0]
+        assert count == 0
 
-    def test_no_update_on_empty_band_avgs(self, duck):
+    def test_update_arms_accepts_empty_band_avgs(self, duck):
         self._write_problems_and_bands(duck, [1000, 1100, 1200])
         empty_bands = compute_latency_bands(duck, "other-user-no-data")
-        update_arms(duck, USER, SID, empty_bands)
-        count = duck.execute("SELECT count(*) FROM ts_arms").fetchone()[0]
-        assert count == 0
+        update_arms(duck, USER, SID, empty_bands)  # must not raise
 
-    def test_no_update_on_session_with_no_solved(self, duck):
+    def test_update_arms_accepts_null_solved(self, duck):
         band_avgs = self._write_problems_and_bands(duck, [1000, 1100, 1200])
-        # Write a session with no solved problems
         duck.execute("UPDATE problems SET solved_ms = NULL, latency_ms = NULL WHERE session_id = ?", [SID])
-        update_arms(duck, USER, SID, band_avgs)
-        count = duck.execute("SELECT count(*) FROM ts_arms").fetchone()[0]
-        assert count == 0
+        update_arms(duck, USER, SID, band_avgs)  # must not raise

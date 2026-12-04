@@ -324,3 +324,133 @@ def test_problems_across_sessions(duck):
 
     count = duck.execute("SELECT count(*) FROM problems").fetchone()[0]
     assert count == 3  # 2 from session 1, 1 from session 2
+
+
+# ---------------------------------------------------------------------------
+# New derived columns (Phase 1.4)
+# ---------------------------------------------------------------------------
+
+def _prob_with_keystrokes(pid, seq, ks, op="add", a=7, b=8, answer=15):
+    return {
+        "id": pid,
+        "session_id": SESSION["id"],
+        "user_id": SESSION["user_id"],
+        "seq": seq,
+        "op": op, "a": a, "b": b, "answer": answer,
+        "shown_ms": 1000, "solved_ms": 3000, "latency_ms": 2000,
+        "keystrokes": ks,
+    }
+
+
+def test_n_keystrokes_counts_only_keydown(duck):
+    """blur events must not count toward n_keystrokes."""
+    write_session(duck, SESSION)
+    p = _prob_with_keystrokes(400, 0, [
+        {"keystroke_seq": 0, "event_type": "keydown", "normalized_key": "1",
+         "is_backspace": False, "client_timestamp_ms": 1100, "delta_from_prev_ms": 100, "delta_from_question_start_ms": 100},
+        {"keystroke_seq": 1, "event_type": "blur", "normalized_key": None,
+         "is_backspace": False, "client_timestamp_ms": 1500, "delta_from_prev_ms": 400, "delta_from_question_start_ms": 500},
+        {"keystroke_seq": 2, "event_type": "keydown", "normalized_key": "5",
+         "is_backspace": False, "client_timestamp_ms": 1800, "delta_from_prev_ms": 300, "delta_from_question_start_ms": 800},
+    ])
+    write_problems(duck, [p], SESSION["duration_s"])
+    row = duck.execute("SELECT n_keystrokes, n_blur FROM problems WHERE id = 400").fetchone()
+    assert row[0] == 2   # 2 keydowns
+    assert row[1] == 1   # 1 blur
+
+
+def test_think_ms_and_type_ms(duck):
+    """think_ms = first keydown delta; type_ms = last - first keydown delta."""
+    write_session(duck, SESSION)
+    p = _prob_with_keystrokes(401, 0, [
+        {"keystroke_seq": 0, "event_type": "keydown", "normalized_key": "1",
+         "is_backspace": False, "client_timestamp_ms": 1500, "delta_from_prev_ms": 500, "delta_from_question_start_ms": 500},
+        {"keystroke_seq": 1, "event_type": "keydown", "normalized_key": "5",
+         "is_backspace": False, "client_timestamp_ms": 1800, "delta_from_prev_ms": 300, "delta_from_question_start_ms": 800},
+    ])
+    write_problems(duck, [p], SESSION["duration_s"])
+    row = duck.execute("SELECT think_ms, type_ms FROM problems WHERE id = 401").fetchone()
+    assert row[0] == 500   # first keydown at 500ms
+    assert row[1] == 300   # 800 - 500
+
+
+def test_mis_entry_true_when_keys_exceed_digits(duck):
+    """3 keydowns for a 2-digit answer → mis_entry = True."""
+    write_session(duck, SESSION)
+    ks = [
+        {"keystroke_seq": i, "event_type": "keydown", "normalized_key": str(i),
+         "is_backspace": False, "client_timestamp_ms": 1000 + i * 100,
+         "delta_from_prev_ms": 100, "delta_from_question_start_ms": (i + 1) * 100}
+        for i in range(3)  # 3 keydowns
+    ]
+    p = _prob_with_keystrokes(402, 0, ks, answer=15)  # 2 digits
+    write_problems(duck, [p], SESSION["duration_s"])
+    row = duck.execute("SELECT mis_entry FROM problems WHERE id = 402").fetchone()
+    assert row[0] is True
+
+
+def test_carry_add(duck):
+    """add: a%10 + b%10 >= 10 → carry = True."""
+    write_session(duck, SESSION)
+    # 7 + 8 = 15; 7%10 + 8%10 = 15 >= 10 → carry
+    p = _prob_with_keystrokes(403, 0, [], op="add", a=7, b=8, answer=15)
+    write_problems(duck, [p], SESSION["duration_s"])
+    row = duck.execute("SELECT carry FROM problems WHERE id = 403").fetchone()
+    assert row[0] is True
+
+
+def test_no_carry_add(duck):
+    """add: a%10 + b%10 < 10 → carry = False."""
+    write_session(duck, SESSION)
+    # 2 + 3 = 5; no carry
+    p = _prob_with_keystrokes(404, 0, [], op="add", a=2, b=3, answer=5)
+    write_problems(duck, [p], SESSION["duration_s"])
+    row = duck.execute("SELECT carry FROM problems WHERE id = 404").fetchone()
+    assert row[0] is False
+
+
+def test_borrow_sub(duck):
+    """sub: a%10 < b%10 → borrow (carry=True)."""
+    write_session(duck, SESSION)
+    # 13 - 7 = 6; 3 < 7 → borrow
+    p = _prob_with_keystrokes(405, 0, [], op="sub", a=13, b=7, answer=6)
+    write_problems(duck, [p], SESSION["duration_s"])
+    row = duck.execute("SELECT carry FROM problems WHERE id = 405").fetchone()
+    assert row[0] is True
+
+
+def test_carry_null_for_mul(duck):
+    """mul has no carry concept → carry = NULL."""
+    write_session(duck, SESSION)
+    p = _prob_with_keystrokes(406, 0, [], op="mul", a=7, b=8, answer=56)
+    write_problems(duck, [p], SESSION["duration_s"])
+    row = duck.execute("SELECT carry FROM problems WHERE id = 406").fetchone()
+    assert row[0] is None
+
+
+def test_is_clean_ranked_session(duck):
+    """Ranked session: player active near end (solved_ms≥95k), no stall >30s, no blur → clean."""
+    from mental_math.ingest.store import update_session_is_clean
+    write_session(duck, SESSION)
+    # Problem shown at 94s, solved at 97s → latency=3s, solved_ms=97000
+    ps = [
+        {**PROBLEMS[0], "id": 500, "shown_ms": 94000, "solved_ms": 97000, "latency_ms": 3000},
+    ]
+    write_problems(duck, ps, 120)
+    update_session_is_clean(duck, SESSION["id"], 120)
+    is_clean = duck.execute("SELECT is_clean FROM sessions WHERE id = ?", [SESSION["id"]]).fetchone()[0]
+    assert is_clean is True
+
+
+def test_is_clean_false_with_long_stall(duck):
+    """A single solve taking > 30s marks the session as not clean."""
+    from mental_math.ingest.store import update_session_is_clean
+    write_session(duck, SESSION)
+    # Problem shown at 60s, solved at 95s → latency=35s > 30s threshold
+    ps = [
+        {**PROBLEMS[0], "id": 501, "shown_ms": 60000, "solved_ms": 95000, "latency_ms": 35000},
+    ]
+    write_problems(duck, ps, 120)
+    update_session_is_clean(duck, SESSION["id"], 120)
+    is_clean = duck.execute("SELECT is_clean FROM sessions WHERE id = ?", [SESSION["id"]]).fetchone()[0]
+    assert is_clean is False
