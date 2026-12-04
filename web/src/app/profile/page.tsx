@@ -39,6 +39,18 @@ type Weakness = {
   baseline_avg_ms: number | null
 }
 
+type ProfileStats = {
+  sessions_played: number
+  best_score: number
+  avg_score: number
+  problems_played: number
+  avg_latency_ms: number
+  target_ms: number
+  problems_per_game: number
+  sessions_last_7d: number
+  latency_7d_ago_ms: number | null
+}
+
 const OP_LABELS: Record<OpKey, string> = {
   add: 'Addition',
   sub: 'Subtraction',
@@ -155,6 +167,7 @@ export default function ProfilePage() {
   const [chartData, setChartData] = useState<ChartPoint[]>([])
   const [totalGames, setTotalGames] = useState(0)
   const [weaknesses, setWeaknesses] = useState<Weakness[]>([])
+  const [profileStats, setProfileStats] = useState<ProfileStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [toggling, setToggling] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
@@ -176,6 +189,7 @@ export default function ProfilePage() {
           { count },
           { data: weaknessData },
           { data: topScoresData },
+          { data: statsData },
         ] = await Promise.all([
           supabase
             .from('profiles')
@@ -206,6 +220,11 @@ export default function ProfilePage() {
             .eq('mode', 'ranked')
             .order('score', { ascending: false })
             .limit(5),
+          supabase
+            .from('profile_stats')
+            .select('sessions_played, best_score, avg_score, problems_played, avg_latency_ms, target_ms, problems_per_game, sessions_last_7d, latency_7d_ago_ms')
+            .eq('user_id', userId)
+            .maybeSingle(),
         ])
 
         if (profileError) {
@@ -219,6 +238,7 @@ export default function ProfilePage() {
         setTotalGames(count ?? 0)
         setTopScores(topScoresData ?? [])
         setWeaknesses((weaknessData ?? []) as Weakness[])
+        if (statsData) setProfileStats(statsData as ProfileStats)
 
         const sortedSessions = (sessionsData ?? [])
           .filter(s => s.started_at)
@@ -322,6 +342,43 @@ export default function ProfilePage() {
           </div>
         </div>
 
+        {profileStats && (
+          <div className="grid grid-cols-2 gap-3">
+            <div className="bg-zinc-900 rounded px-4 py-3">
+              <p className="text-xs text-zinc-500">Avg speed</p>
+              {(() => {
+                const cur = profileStats.avg_latency_ms / 1000
+                const old = profileStats.latency_7d_ago_ms
+                const pct = old ? Math.round((old - profileStats.avg_latency_ms) / old * 100) : null
+                return (
+                  <p className="text-white font-bold text-lg">
+                    {cur.toFixed(2)}s
+                    {pct !== null && pct !== 0 && (
+                      <span className={`ml-1 text-xs font-normal ${pct > 0 ? 'text-emerald-400' : 'text-amber-500'}`}>
+                        {pct > 0 ? `↓${pct}%` : `↑${Math.abs(pct)}%`}
+                      </span>
+                    )}
+                  </p>
+                )
+              })()}
+              <p className="text-xs text-zinc-600 mt-0.5">target {(profileStats.target_ms / 1000).toFixed(2)}s</p>
+            </div>
+            <div className="bg-zinc-900 rounded px-4 py-3">
+              <p className="text-xs text-zinc-500">Problems solved</p>
+              <p className="text-white font-bold text-lg">{profileStats.problems_played.toLocaleString()}</p>
+              <p className="text-xs text-zinc-600 mt-0.5">{profileStats.problems_per_game.toFixed(0)}/game avg</p>
+            </div>
+            <div className="bg-zinc-900 rounded px-4 py-3">
+              <p className="text-xs text-zinc-500">This week</p>
+              <p className="text-white font-bold text-lg">{profileStats.sessions_last_7d} games</p>
+            </div>
+            <div className="bg-zinc-900 rounded px-4 py-3">
+              <p className="text-xs text-zinc-500">Avg score</p>
+              <p className="text-white font-bold text-lg">{profileStats.avg_score.toFixed(1)}</p>
+            </div>
+          </div>
+        )}
+
         <div>
           <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Top scores</h2>
           {topScores.length === 0 ? (
@@ -357,7 +414,8 @@ export default function ProfilePage() {
           <h2 className="text-xs text-zinc-500 uppercase tracking-widest mb-3">Targeted drills</h2>
           <div className="space-y-2">
             {(() => {
-              const sorted = [...weaknesses].sort((a, b) => b.avg_latency_ms - a.avg_latency_ms)
+              // Pipeline rank is already set by points-lost model — use it directly
+              const sorted = [...weaknesses].sort((a, b) => a.rank - b.rank)
               const slots = Array.from({ length: 4 }, (_, i) => ({ priority: i + 1, w: sorted[i] ?? null }))
               return slots.map(({ priority, w }) => {
                 if (!w) {
