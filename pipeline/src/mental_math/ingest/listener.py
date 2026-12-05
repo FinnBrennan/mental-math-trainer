@@ -57,6 +57,22 @@ _MISSING_SESSIONS_SQL = """
 """
 
 
+async def _write_is_clean_to_pg(
+    conn: psycopg.AsyncConnection,
+    duck: duckdb.DuckDBPyConnection,
+    session_id: str,
+) -> None:
+    """Read is_clean from DuckDB and write it back to the Postgres sessions row."""
+    row = duck.execute(
+        "SELECT is_clean FROM sessions WHERE id = ?", [session_id]
+    ).fetchone()
+    if row is not None:
+        await conn.execute(
+            "UPDATE public.sessions SET is_clean = $1 WHERE id = $2",
+            [row[0], session_id],
+        )
+
+
 async def _backfill_user(
     conn: psycopg.AsyncConnection,
     duck: duckdb.DuckDBPyConnection,
@@ -89,6 +105,10 @@ async def _backfill_user(
             update_session_is_clean(duck, str(s["id"]), s["duration_s"])
         except duckdb.Error:
             logger.warning("is_clean update failed for session %s", s["id"])
+        try:
+            await _write_is_clean_to_pg(conn, duck, str(s["id"]))
+        except Exception:
+            logger.warning("is_clean pg write-back failed for session %s", s["id"])
 
     mark_backfilled(duck, user_id)
     logger.info(
@@ -153,6 +173,10 @@ async def _ingest_session(
         update_session_is_clean(duck, session_id, session["duration_s"])
     except duckdb.Error:
         logger.warning("is_clean update failed for session %s", session_id)
+    try:
+        await _write_is_clean_to_pg(conn, duck, session_id)
+    except Exception:
+        logger.warning("is_clean pg write-back failed for session %s", session_id)
 
     logger.info(
         "ingested session=%s user=%s mode=%s score=%d problems=%d",
