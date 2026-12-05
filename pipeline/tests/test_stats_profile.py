@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import duckdb
@@ -166,11 +167,84 @@ def test_upsert_params_match_schema(duck):
 
     call = pg.execute.call_args
     params = call[0][1]
-    # (user_id, sessions_played, best_score, avg_score, problems_played,
-    #  avg_latency_ms, target_ms, problems_per_game, sessions_last_7d, latency_7d_ago_ms)
-    assert len(params) == 10
+    # 25 params: user_id + 9 existing + 15 new extended fields
+    assert len(params) == 25
     assert params[0] == USER          # user_id
     assert params[1] >= 1             # sessions_played
     assert params[2] == 25            # best_score
     assert isinstance(params[5], float)  # avg_latency_ms
     assert isinstance(params[6], float)  # target_ms
+
+
+def test_form_score_is_median_last_5(duck):
+    base = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+    sids = [f"ffffffff-3333-0000-0000-{str(i).zfill(12)}" for i in range(1, 8)]
+    scores = [10, 20, 30, 40, 50, 60, 70]
+    for idx, (sid, score) in enumerate(zip(sids, scores)):
+        s = {**_session(sid=sid, score=score), "started_at": base + timedelta(hours=idx)}
+        write_session(duck, s)
+        problems = [_problem(abs(hash(sid)) % 10000 + i, i, session_id=sid) for i in range(10)]
+        write_problems(duck, problems, 120)
+        update_session_is_clean(duck, sid, 120)
+    result = build_profile_stats(duck, USER)
+    # Last 5 sessions (idx 2-6) have scores 30-70; median = 50
+    assert result.form_score == pytest.approx(50.0, abs=5.0)
+
+
+def test_floor_score_is_min_last_10(duck):
+    base = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
+    sids = [f"ffffffff-3333-1000-0000-{str(i).zfill(12)}" for i in range(1, 12)]
+    scores = list(range(10, 120, 10))  # 10,20,...,110
+    for idx, (sid, score) in enumerate(zip(sids, scores)):
+        s = {**_session(sid=sid, score=score), "started_at": base + timedelta(hours=idx)}
+        write_session(duck, s)
+        problems = [_problem(abs(hash(sid)) % 10000 + i, i, session_id=sid) for i in range(10)]
+        write_problems(duck, problems, 120)
+        update_session_is_clean(duck, sid, 120)
+    result = build_profile_stats(duck, USER)
+    # Last 10 sessions (idx 1-10) have scores 20-110; floor = 20
+    assert result.floor_score == pytest.approx(20.0, abs=1.0)
+
+
+def test_best_session_id_is_set(duck):
+    _write_clean_session(duck, sid=SID, score=25)
+    s2 = "ffffffff-3333-0000-0000-000000000099"
+    _write_clean_session(duck, sid=s2, score=42)
+    result = build_profile_stats(duck, USER)
+    assert result.best_session_id == s2
+
+
+def test_left_out_count_counts_non_clean(duck):
+    _write_clean_session(duck)
+    s2 = "ffffffff-3333-0000-0000-000000000098"
+    write_session(duck, _session(sid=s2))
+    p = _problem(99999, 0, session_id=s2)
+    write_problems(duck, [p], 120)
+    # Force is_clean = false for s2
+    duck.execute("UPDATE sessions SET is_clean = false WHERE id = ?", [s2])
+    result = build_profile_stats(duck, USER)
+    assert result.left_out_count == 1
+
+
+def test_points_on_table_positive_when_room_to_improve(duck):
+    _write_clean_session(duck, latency_ms=3000, n=20)
+    result = build_profile_stats(duck, USER)
+    # target_ms (p25) < avg_latency_ms, so there is room to improve
+    if result.target_ms < result.avg_latency_ms:
+        assert result.points_on_table is not None
+        assert result.points_on_table > 0
+
+
+def test_mis_entry_pct_non_negative(duck):
+    _write_clean_session(duck)
+    result = build_profile_stats(duck, USER)
+    if result.mis_entry_pct is not None:
+        assert result.mis_entry_pct >= 0
+        assert result.mis_entry_pct <= 100
+
+
+def test_total_keystrokes_non_negative(duck):
+    _write_clean_session(duck)
+    result = build_profile_stats(duck, USER)
+    if result.total_keystrokes is not None:
+        assert result.total_keystrokes >= 0

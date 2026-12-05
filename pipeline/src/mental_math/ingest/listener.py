@@ -11,6 +11,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 from ..recommend.upsert import upsert_weaknesses
+from ..stats.grid import upsert_number_grid_stats
+from ..stats.ops import upsert_op_stats
 from ..stats.profile import upsert_profile_stats
 from .store import (
     ensure_schema,
@@ -57,6 +59,22 @@ _MISSING_SESSIONS_SQL = """
 """
 
 
+async def _write_is_clean_to_pg(
+    conn: psycopg.AsyncConnection,
+    duck: duckdb.DuckDBPyConnection,
+    session_id: str,
+) -> None:
+    """Read is_clean from DuckDB and write it back to the Postgres sessions row."""
+    row = duck.execute(
+        "SELECT is_clean FROM sessions WHERE id = ?", [session_id]
+    ).fetchone()
+    if row is not None:
+        await conn.execute(
+            "UPDATE public.sessions SET is_clean = $1 WHERE id = $2",
+            [row[0], session_id],
+        )
+
+
 async def _backfill_user(
     conn: psycopg.AsyncConnection,
     duck: duckdb.DuckDBPyConnection,
@@ -89,6 +107,10 @@ async def _backfill_user(
             update_session_is_clean(duck, str(s["id"]), s["duration_s"])
         except duckdb.Error:
             logger.warning("is_clean update failed for session %s", s["id"])
+        try:
+            await _write_is_clean_to_pg(conn, duck, str(s["id"]))
+        except Exception:
+            logger.warning("is_clean pg write-back failed for session %s", s["id"])
 
     mark_backfilled(duck, user_id)
     logger.info(
@@ -106,6 +128,16 @@ async def _backfill_user(
         await upsert_profile_stats(duck, conn, user_id)
     except Exception:
         logger.exception("profile_stats upsert failed after backfill for user %s", user_id)
+
+    try:
+        await upsert_number_grid_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("number_grid_stats upsert failed after backfill for user %s", user_id)
+
+    try:
+        await upsert_op_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("op_stats upsert failed after backfill for user %s", user_id)
 
 
 async def _ingest_session(
@@ -153,6 +185,10 @@ async def _ingest_session(
         update_session_is_clean(duck, session_id, session["duration_s"])
     except duckdb.Error:
         logger.warning("is_clean update failed for session %s", session_id)
+    try:
+        await _write_is_clean_to_pg(conn, duck, session_id)
+    except Exception:
+        logger.warning("is_clean pg write-back failed for session %s", session_id)
 
     logger.info(
         "ingested session=%s user=%s mode=%s score=%d problems=%d",
@@ -169,6 +205,16 @@ async def _ingest_session(
         await upsert_profile_stats(duck, conn, user_id)
     except Exception:
         logger.exception("profile_stats upsert failed for session %s", session_id)
+
+    try:
+        await upsert_number_grid_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("number_grid_stats upsert failed for session %s", session_id)
+
+    try:
+        await upsert_op_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("op_stats upsert failed for session %s", session_id)
 
 
 async def _find_missing(

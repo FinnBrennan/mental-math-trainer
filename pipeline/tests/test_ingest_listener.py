@@ -93,6 +93,7 @@ def _make_conn(side_effects: list):
     """Wrap _make_cursor_cm in a mock connection."""
     conn = MagicMock()
     conn.cursor = MagicMock(return_value=_make_cursor_cm(side_effects))
+    conn.execute = AsyncMock()
     return conn
 
 
@@ -288,6 +289,72 @@ class TestIngestSessionKnownUser:
 
         count = duck.execute("SELECT count(*) FROM sessions WHERE id = ?", [SID1]).fetchone()[0]
         assert count == 1
+
+
+# ---------------------------------------------------------------------------
+# is_clean write-back
+# ---------------------------------------------------------------------------
+
+class TestIsCleanWriteBack:
+    def _make_clean_problem(self, pid, sid, latency_ms=1500):
+        """Problem with no blur, inside game duration."""
+        return {
+            "id": pid,
+            "session_id": sid,
+            "user_id": USER,
+            "seq": pid,
+            "op": "add",
+            "a": 5,
+            "b": 5,
+            "answer": 10,
+            "shown_ms": 1000,
+            "solved_ms": 1000 + latency_ms,
+            "latency_ms": latency_ms,
+            "keystrokes": json.dumps([]),
+        }
+
+    def test_ingest_session_writes_is_clean_to_pg(self, duck):
+        """After _ingest_session, conn.execute is called with is_clean value."""
+        mark_backfilled(duck, USER)
+
+        session = _session(SID1)
+        # Problems solved near end of game (solved_ms > 95000) so is_clean=True
+        problems = [self._make_clean_problem(100, SID1, latency_ms=1000)]
+        problems[0]["shown_ms"] = 96000
+        problems[0]["solved_ms"] = 97000
+        conn = _make_conn([session, problems])
+
+        asyncio.run(_ingest_session(conn, duck, SID1, USER))
+
+        # conn.execute should have been called at least once for is_clean write-back
+        assert conn.execute.called
+
+    def test_backfill_writes_is_clean_for_each_session(self, duck):
+        """_backfill_user calls conn.execute for is_clean for every session."""
+        sessions = [_session(SID1), _session(SID2)]
+        problems = []
+        conn = _make_conn([sessions, problems])
+
+        asyncio.run(_backfill_user(conn, duck, USER))
+
+        # Two sessions -> conn.execute called at least twice (once per session)
+        assert conn.execute.call_count >= 2
+
+    def test_is_clean_set_in_duckdb_after_ingest(self, duck):
+        """is_clean is computed and stored in DuckDB after _ingest_session."""
+        mark_backfilled(duck, USER)
+
+        session = _session(SID1)
+        problems = [_problem(200, SID1, 0)]
+        conn = _make_conn([session, problems])
+
+        asyncio.run(_ingest_session(conn, duck, SID1, USER))
+
+        row = duck.execute(
+            "SELECT is_clean FROM sessions WHERE id = ?", [SID1]
+        ).fetchone()
+        assert row is not None
+        assert row[0] is not None  # is_clean was set (true or false)
 
 
 # ---------------------------------------------------------------------------
