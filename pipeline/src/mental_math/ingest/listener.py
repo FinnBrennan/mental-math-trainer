@@ -11,6 +11,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 from ..recommend.upsert import upsert_weaknesses
+from ..stats.grid import upsert_number_grid_stats
+from ..stats.ops import upsert_op_stats
 from ..stats.profile import upsert_profile_stats
 from .store import (
     ensure_schema,
@@ -127,6 +129,16 @@ async def _backfill_user(
     except Exception:
         logger.exception("profile_stats upsert failed after backfill for user %s", user_id)
 
+    try:
+        await upsert_number_grid_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("number_grid_stats upsert failed after backfill for user %s", user_id)
+
+    try:
+        await upsert_op_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("op_stats upsert failed after backfill for user %s", user_id)
+
 
 async def _ingest_session(
     conn: psycopg.AsyncConnection,
@@ -193,6 +205,16 @@ async def _ingest_session(
         await upsert_profile_stats(duck, conn, user_id)
     except Exception:
         logger.exception("profile_stats upsert failed for session %s", session_id)
+
+    try:
+        await upsert_number_grid_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("number_grid_stats upsert failed for session %s", session_id)
+
+    try:
+        await upsert_op_stats(duck, conn, user_id)
+    except Exception:
+        logger.exception("op_stats upsert failed for session %s", session_id)
 
 
 async def _find_missing(
